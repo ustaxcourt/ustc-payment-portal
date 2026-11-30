@@ -66,11 +66,11 @@ directly from Pay.gov.
 
 ## Environment
 
-| Component | Environment |
-|------------|------------|
-| Payment Portal | Staging |
-| Pay.gov | QA |
-| API Tested | GetDetails |
+| Component      | Environment |
+| -------------- | ----------- |
+| Payment Portal | Staging     |
+| Pay.gov        | QA          |
+| API Tested     | GetDetails  |
 
 ---
 
@@ -95,29 +95,33 @@ curl --aws-sigv4 "aws:amz:us-east-1:execute-api" \
       "docketNumber": "123-26"
     }
   }'
-
+```
 
 Response:
 
+```json
 {
   "token": "bab554d730e84da0a5349072845722d5",
   "paymentRedirect": "https://qa.pay.gov/tcsonline/payment.do?token=bab554d730e84da0a5349072845722d5&tcsAppID=USTAXCOURTPETITION"
 }
+```
 
-Retrieve Transaction Details
+### Retrieve Transaction Details
 
 Request:
 
+```bash
 curl --aws-sigv4 "aws:amz:us-east-1:execute-api" \
   --user "ACCESS_KEY_ID:AWS_SECRET_ACCESS_KEY" \
   -H "x-amz-security-token: AWS_SESSION_TOKEN" \
   -H "Content-Type: application/json" \
   -H "accept: */*" \
   "https://stg-payments.ustaxcourt.gov/details/{agency_tracking_id}"
-
+```
 
 Response:
 
+```json
 {
   "paymentStatus": "pending",
   "transactions": [
@@ -128,11 +132,13 @@ Response:
     }
   ]
 }
+```
 
-Observed Initiated Transaction Response
+### Observed Initiated Transaction Response
 
 An initiated transaction that has not yet been processed returns:
 
+```json
 {
   "paymentStatus": "pending",
   "transactions": [
@@ -143,33 +149,37 @@ An initiated transaction that has not yet been processed returns:
     }
   ]
 }
-
+```
 
 Observed values:
 
-Field	ValuepaymentStatus	pending
-transactionStatus	initiated
-createdTimestamp	present
-updatedTimestamp	present
-Findings
+| Field             | Value     |
+| ----------------- | --------- |
+| paymentStatus     | pending   |
+| transactionStatus | initiated |
+| createdTimestamp  | present   |
+| updatedTimestamp  | present   |
+
+### Findings
 
 The GetDetails operation successfully returned transaction information for an initiated transaction when queried using an agency tracking identifier.
 
 The response included:
 
-Payment status
-Transaction status
-Creation timestamp
-Update timestamp
+- Payment status
+- Transaction status
+- Creation timestamp
+- Update timestamp
 
 This demonstrates that transaction state can be retrieved without requiring a previously stored paygov_tracking_id.
 
-Architectural Impact
+### Architectural Impact
 
 This investigation removes the architectural uncertainty documented in:
 
+```
 docs/architecture/API-Documentation/getDetails_and_PP_tracking.md
-
+```
 
 Specifically, it validates the assumption that transaction state can be recovered using agency_tracking_id when paygov_tracking_id is unavailable.
 
@@ -181,77 +191,75 @@ Lost paygov_tracking_id values
 
 without requiring manual support intervention.
 
-Acceptance Criteria Review
-AC1
+### Acceptance Criteria Review
 
-We have a definitive answer to whether or not we can get the details of a transaction by the agency_tracking_id using Pay.gov's GetDetails API
+#### AC1
+
+> We have a definitive answer to whether or not we can get the details of a transaction by the agency_tracking_id using Pay.gov's GetDetails API
 
 Status: Satisfied
 
 Pay.gov successfully returned transaction details when queried using agency_tracking_id.
 
-AC2
+#### AC2
 
-If successful, we have documented what the response is of an initiated transaction
+> If successful, we have documented what the response is of an initiated transaction
 
 Status: Satisfied
 
 The initiated transaction response has been captured in the "Observed Initiated Transaction Response" section.
 
-AC3
+#### AC3
 
-If successful, we create a follow-on User Story to use the agency_tracking_id to ascertain the status of transactions for which we do not have a paygov_tracking_id
+> If successful, we create a follow-on User Story to use the agency_tracking_id to ascertain the status of transactions for which we do not have a paygov_tracking_id
 
 Status: Satisfied
 
 Recommended follow-on implementation:
 
-Use agency_tracking_id as a fallback identifier for GetDetails reconciliation.
-Apply the reconciliation rules established by PAY-421.
-AC4
+- Use agency_tracking_id as a fallback identifier for GetDetails reconciliation.
+- Apply the reconciliation rules established by PAY-421.
 
-If successful, we create a follow-on PR that cleans up any code that would not be repurposed
+#### AC4
+
+> If successful, we create a follow-on PR that cleans up any code that would not be repurposed
 
 Status: No cleanup identified
 
 No spike-only code was identified that requires removal.
 
-Future Work
+### Future Work
+
 Reconcile stale processing transactions using agency_tracking_id
 
 A remaining edge case exists when:
 
-Pay.gov successfully processes a payment.
-The Payment Portal times out before persisting the response.
-The transaction remains in a processing state.
-paygov_tracking_id is unavailable.
+1. Pay.gov successfully processes a payment.
+2. The Payment Portal times out before persisting the response.
+3. The transaction remains in a processing state.
+4. paygov_tracking_id is unavailable.
 
 Future implementation should:
 
-Detect stale processing transactions.
-Query Pay.gov using agency_tracking_id.
-Apply PAY-421 reconciliation behavior.
+1. Detect stale processing transactions.
+2. Query Pay.gov using agency_tracking_id.
+3. Apply PAY-421 reconciliation behavior.
 
 Expected behavior:
 
-Pay.gov Result	Portal ActionSuccess / Settled	Persist processed transaction and return success
-Pending / Received / Waiting / Submitted	Persist pending state and prevent retry
-Failed / Cancelled / Retired	Allow retry
-Lookup failure	Leave transaction unchanged and return retryable error
+| Pay.gov Result                           | Portal Action                                          |
+| ---------------------------------------- | ------------------------------------------------------ |
+| Success / Settled                        | Persist processed transaction and return success       |
+| Pending / Received / Waiting / Submitted | Persist pending state and prevent retry                |
+| Failed / Cancelled / Retired             | Allow retry                                            |
+| Lookup failure                           | Leave transaction unchanged and return retryable error |
 
-This work addresses the remaining recovery gap documented in getDetails_and_PP_tracking.md.
+This work addresses the remaining recovery gap documented in `getDetails_and_PP_tracking.md`.
 
-Conclusion
+### Conclusion
 
-This investigation demonstrates that transaction information can be retrieved using agency_tracking_id.
+This investigation demonstrates that transaction information can be retrieved using `agency_tracking_id`.
 
-The result removes the final architectural blocker preventing automatic reconciliation of transactions whose paygov_tracking_id was never persisted.
+The result removes the final architectural blocker preventing automatic reconciliation of transactions whose `paygov_tracking_id` was never persisted.
 
-Future work should use agency_tracking_id as a fallback reconciliation identifier when recovering stale processing transactions.
-
-
-One recommendation: after merging this document, update the paragraph in `docs/architecture/API-Documentation/getDetails_and_PP_tracking.md` that currently says:
-
-> Support for an agency_tracking_id request field has not been verified...
-
-to instead reference this decision document, since the spike's purpose is to verify that exact statement.
+Future work should use `agency_tracking_id` as a fallback reconciliation identifier when recovering stale processing transactions.
