@@ -1,5 +1,5 @@
 ---
-"@ustaxcourt/payment-portal": major
+"@ustaxcourt/payment-portal": minor
 ---
 
 Remove the unused `GET /transactions`, `GET /transactions/{paymentStatus}` and `GET /transaction-payment-status` endpoints.
