@@ -686,6 +686,13 @@ export default class TransactionModel extends Model {
         if (!isStaleProcessingTransaction(row)) {
           throw new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE);
         }
+        /**
+         * TODO: Here we have a potential problem / race condition.
+         *  If a process payment timed out before it was unable to record its paygov_tracking_id.
+         *  Then a subsequent process payment with the same token comes in at 9:59:990 to check if it's stale (it's not, so it proceeds)
+         *  Gets to this line (some time has passed) at 10:00:010
+         *  What should happen? It shouldn't re-process with this token because Pay.gov would fail, and then we would mark the transaction as failed.
+         */
       } else if (row.transactionStatus !== "initiated") {
         throw new GoneError(TOKEN_NO_LONGER_VALID_MESSAGE);
       }
