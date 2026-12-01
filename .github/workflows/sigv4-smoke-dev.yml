@@ -24,6 +24,11 @@ on:
         required: false
         default: false
         type: boolean
+      repeat:
+        description: "Flake-rate matrix: the failing test alone and the full suite, 10 attempts each (ignores test_name_pattern; takes precedence over bisect)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   id-token: write
@@ -40,11 +45,12 @@ jobs:
   sigv4_smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    name: sigv4_smoke ${{ matrix.pattern }}
+    name: sigv4_smoke ${{ matrix.pattern || 'full suite' }} attempt ${{ matrix.attempt }}
     strategy:
       fail-fast: false
       matrix:
-        pattern: ${{ fromJSON(inputs.bisect && '["signed request passes|unsigned request returns 403|tampered signature|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","unsigned request returns 403|tampered signature|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|tampered signature|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|tampered signature|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|tampered signature|unsigned GET /test|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|tampered signature|unsigned GET /test|unsigned POST /init|signedFetchWithCredentials returns 200"]' || '[""]') }}
+        pattern: ${{ fromJSON(inputs.repeat && '["signedFetchWithCredentials returns 200",""]' || inputs.bisect && '["signed request passes|unsigned request returns 403|tampered signature|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","unsigned request returns 403|tampered signature|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|tampered signature|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|tampered signature|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|tampered signature|unsigned GET /test|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|tampered signature|unsigned GET /test|unsigned POST /init|signedFetchWithCredentials returns 200"]' || '[""]') }}
+        attempt: ${{ fromJSON(inputs.repeat && '[1,2,3,4,5,6,7,8,9,10]' || '[1]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
