@@ -18,6 +18,7 @@ const CHAINABLE_METHODS = [
   "join",
   "select",
   "where",
+  "orWhere",
   "andWhere",
   "andWhereILike",
   "whereRaw",
@@ -251,8 +252,14 @@ describe("TransactionModel", () => {
         returnCode: undefined,
         returnDetail: undefined,
       });
-      expect(builder.whereNot).toHaveBeenCalledWith("transactionStatus", "processed");
-      expect(builder.whereNot).toHaveBeenCalledWith("transactionStatus", "pending");
+      expect(builder.whereNot).toHaveBeenCalledWith(
+        "transactionStatus",
+        "processed",
+      );
+      expect(builder.whereNot).toHaveBeenCalledWith(
+        "transactionStatus",
+        "pending",
+      );
       expect(updated?.transactionStatus).toBe("failed");
       expect(updated?.paymentStatus).toBe("failed");
     });
@@ -284,7 +291,9 @@ describe("TransactionModel", () => {
     it("returns a conflict rather than overwriting a paid or settling transaction", async () => {
       const builder = spyOnQuery();
       builder.first.mockResolvedValueOnce(undefined);
-      await expect(TransactionModel.updateToFailed("TEST-PAID")).rejects.toThrow(ConflictError);
+      await expect(
+        TransactionModel.updateToFailed("TEST-PAID"),
+      ).rejects.toThrow(ConflictError);
     });
   });
 

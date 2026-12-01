@@ -116,7 +116,7 @@ curl --aws-sigv4 "aws:amz:us-east-1:execute-api" \
   -H "x-amz-security-token: AWS_SESSION_TOKEN" \
   -H "Content-Type: application/json" \
   -H "accept: */*" \
-  "https://stg-payments.ustaxcourt.gov/details/{agency_tracking_id}"
+  "https://stg-payments.ustaxcourt.gov/details/{transaction_reference_id}"
 ```
 
 Response:
