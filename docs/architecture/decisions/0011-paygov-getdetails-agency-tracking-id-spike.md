@@ -101,7 +101,7 @@ Response:
 
 ```json
 {
-  "token": "bab554d730e84da0a5349072845722d5",
+  "token": "<redacted>",
   "paymentRedirect": "https://qa.pay.gov/tcsonline/payment.do?token=bab554d730e84da0a5349072845722d5&tcsAppID=USTAXCOURTPETITION"
 }
 ```
