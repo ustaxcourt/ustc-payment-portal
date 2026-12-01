@@ -1,4 +1,5 @@
-import { signedFetch, signRequest, assumeRole, signedFetchWithCredentials } from "./sigv4Helper";
+import { request } from "node:https";
+import { assumeRole, signedFetch, signedFetchWithCredentials, signRequest } from "./sigv4Helper";
 
 jest.setTimeout(20000); // end-to-end calls can exceed Jest's 5s default
 
@@ -31,6 +32,25 @@ const parseJsonOrText = async (result: Response): Promise<any> => {
     return raw;
   }
 };
+
+// Sent on its own connection (agent: false => Connection: close). After a signature-mismatch
+// rejection on the shared fetch pool, CI saw the next valid signed GET /test fail intermittently.
+const postOnFreshConnection = (
+  url: string,
+  requestHeaders: Record<string, string>,
+  payload: string,
+): Promise<{ status: number; text: string }> =>
+  new Promise((resolve, reject) => {
+    const req = request(url, { method: "POST", headers: requestHeaders, agent: false }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () =>
+        resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }),
+      );
+    });
+    req.on("error", reject);
+    req.end(payload);
+  });
 
 const body = JSON.stringify({
   transactionReferenceId: "550e8400-e29b-41d4-a716-446655440000",
@@ -106,6 +126,39 @@ describeWithCreds("SigV4 enforcement on protected endpoints", () => {
     if (typeof data === "object" && data !== null) {
       expect(data).toHaveProperty("message");
       expect((data as { message: string }).message).toMatch(/Missing Authentication Token|Forbidden/i);
+    }
+  });
+
+  it("tampered signature returns 403", async () => {
+    const signedHeaders = await signRequest(`${apiBaseUrl}/init`, {
+      method: "POST",
+      headers,
+      body,
+    });
+
+    const tamperedAuth = signedHeaders.authorization.replace(
+      /Signature=[a-f0-9]+/,
+      "Signature=0000000000000000000000000000000000000000000000000000000000000000"
+    );
+
+    const result = await postOnFreshConnection(
+      `${apiBaseUrl}/init`,
+      { ...signedHeaders, authorization: tamperedAuth },
+      body,
+    );
+
+    let data: unknown = result.text;
+    try {
+      data = JSON.parse(result.text);
+    } catch {
+      // non-JSON body: assert on the raw text below
+    }
+    console.log("Tampered signature response:", result.status, data);
+
+    expect(result.status).toBe(403);
+    if (typeof data === "object" && data !== null) {
+      expect(data).toHaveProperty("message");
+      expect((data as { message: string }).message).toMatch(/signature|Forbidden/i);
     }
   });
 });
@@ -287,47 +340,6 @@ describeLambdaAuth("Lambda-level authorization", () => {
     if (typeof data === "object" && data !== null) {
       expect(data).toHaveProperty("message");
       expect((data as { message: string }).message).toContain("Client not registered");
-    }
-  });
-});
-
-// Runs last: every intermittent CI signature-mismatch 403 on a valid signed GET /test came
-// moments after this test's bad signature (suspected cause, unproven). Keep it after all valid signed calls.
-describeWithCreds("Tampered signature rejection", () => {
-  let apiBaseUrl: string;
-
-  beforeAll(() => {
-    apiBaseUrl = mustGetBaseUrl();
-  });
-
-  it("tampered signature returns 403", async () => {
-    const signedHeaders = await signRequest(`${apiBaseUrl}/init`, {
-      method: "POST",
-      headers,
-      body,
-    });
-
-    const tamperedAuth = signedHeaders.authorization.replace(
-      /Signature=[a-f0-9]+/,
-      "Signature=0000000000000000000000000000000000000000000000000000000000000000"
-    );
-
-    const result = await fetch(`${apiBaseUrl}/init`, {
-      method: "POST",
-      headers: {
-        ...signedHeaders,
-        authorization: tamperedAuth,
-      },
-      body,
-    });
-
-    const data = await parseJsonOrText(result);
-    console.log("Tampered signature response:", result.status, data);
-
-    expect(result.status).toBe(403);
-    if (typeof data === "object" && data !== null) {
-      expect(data).toHaveProperty("message");
-      expect((data as { message: string }).message).toMatch(/signature|Forbidden/i);
     }
   });
 });
