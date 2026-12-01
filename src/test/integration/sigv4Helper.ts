@@ -120,6 +120,8 @@ const clientCanonicalHash = (
 };
 
 const MAX_SIGNATURE_RETRIES = 2;
+// x-amz-date has 1s resolution, so retries inside the same second re-send an identical signature.
+const RETRY_DELAY_MS = 1600;
 const SIGNATURE_MISMATCH = /signature we calculated does not match/i;
 
 /**
@@ -156,6 +158,7 @@ const sendSigned = async (
       `SigV4 signature mismatch on ${method} ${new URL(url).pathname} (attempt ${attempt + 1}); ` +
         `client canonical hash ${clientHash}, server String-to-Sign hash ${serverHash}; retrying`,
     );
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
   }
 };
 
