@@ -1,0 +1,68 @@
+name: SigV4 Smoke (Dev)
+
+# Manually run the SigV4 smoke suite against an already-deployed dev API,
+# without a build/deploy. Use to reproduce or re-run CI-only failures in isolation.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "Deployed API Gateway stage URL, including stage, no trailing slash (e.g. https://<id>.execute-api.<region>.amazonaws.com/dev)"
+        required: true
+        type: string
+      test_name_pattern:
+        description: "Optional Jest -t pattern to run a single test (blank runs the whole suite)"
+        required: false
+        default: ""
+        type: string
+      test_unauthorized_role_arn:
+        description: "Optional role ARN for the Lambda-level authorization test (blank skips it)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: sigv4-smoke-dev
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+jobs:
+  sigv4_smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configure AWS Credentials (OIDC - Dev)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.DEV_AWS_DEPLOYER_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: SigV4 Smoke Test (dev)
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+          TEST_UNAUTHORIZED_ROLE_ARN: ${{ inputs.test_unauthorized_role_arn }}
+          TEST_NAME_PATTERN: ${{ inputs.test_name_pattern }}
+        run: |
+          echo "Running SigV4 smoke test against: $BASE_URL"
+          if [ -n "$TEST_NAME_PATTERN" ]; then
+            npm run test:integration:sigv4 -- -t "$TEST_NAME_PATTERN"
+          else
+            npm run test:integration:sigv4
+          fi
