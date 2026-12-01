@@ -20,7 +20,7 @@ on:
         default: ""
         type: string
       bisect:
-        description: "Run the failing test paired with each earlier test in parallel jobs (ignores test_name_pattern)"
+        description: "Leave-one-out matrix: all earlier tests plus the failing one, then each earlier test dropped in turn (ignores test_name_pattern)"
         required: false
         default: false
         type: boolean
@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pattern: ${{ fromJSON(inputs.bisect && '["signed request passes|signedFetchWithCredentials returns 200","tampered signature|signedFetchWithCredentials returns 200","unsigned GET /test|signedFetchWithCredentials returns 200","unsigned POST /init|signedFetchWithCredentials returns 200","signRequest returns SigV4 headers|signedFetchWithCredentials returns 200"]' || '[""]') }}
+        pattern: ${{ fromJSON(inputs.bisect && '["signed request passes|unsigned request returns 403|tampered signature|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","unsigned request returns 403|tampered signature|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|tampered signature|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|unsigned GET /test|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|tampered signature|unsigned POST /init|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|tampered signature|unsigned GET /test|signRequest returns SigV4 headers|signedFetchWithCredentials returns 200","signed request passes|unsigned request returns 403|tampered signature|unsigned GET /test|unsigned POST /init|signedFetchWithCredentials returns 200"]' || '[""]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
