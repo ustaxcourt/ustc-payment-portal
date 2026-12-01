@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { SignatureV4 } from "@smithy/signature-v4";
 import { Sha256 } from "@aws-crypto/sha256-js";
 import { HttpRequest } from "@smithy/core/protocols";
@@ -61,111 +62,19 @@ export const assumeRole = async (
   };
 };
 
-/**
- * Signs an HTTP request using specific credentials and calls fetch.
- * Useful for testing with assumed role credentials.
- */
-export const signedFetchWithCredentials = async (
+const signHeaders = async (
   url: string,
   credentials: AwsCredentialIdentity,
-  options: RequestInit = {},
-): Promise<Response> => {
-  const urlObj = new URL(url);
-  const region = process.env.AWS_REGION ?? "us-east-1";
-
-  const signer = new SignatureV4({
-    credentials,
-    region,
-    service: "execute-api",
-    sha256: Sha256,
-  });
-
-  const body = options.body as string | undefined;
-  const request = new HttpRequest({
-    method: (options.method ?? "GET").toUpperCase(),
-    hostname: urlObj.hostname,
-    path: urlObj.pathname,
-    query: Object.fromEntries(urlObj.searchParams),
-    headers: {
-      host: urlObj.hostname,
-      ...(options.headers as Record<string, string>),
-    },
-    body,
-  });
-
-  const signed = await signer.sign(request);
-
-  return fetch(url, {
-    ...options,
-    headers: signed.headers,
-  });
-};
-
-/**
- * Signs an HTTP request and returns the signed headers (without making the request).
- * Useful for testing tampered signatures.
- */
-export const signRequest = async (
-  url: string,
-  options: RequestInit = {},
+  options: RequestInit,
 ): Promise<Record<string, string>> => {
   const urlObj = new URL(url);
-  const region = process.env.AWS_REGION ?? "us-east-1";
-
   const signer = new SignatureV4({
-    credentials: credentialsFromEnv(),
-    region,
+    credentials,
+    region: process.env.AWS_REGION ?? "us-east-1",
     service: "execute-api",
     sha256: Sha256,
   });
 
-  const body = options.body as string | undefined;
-  const request = new HttpRequest({
-    method: (options.method ?? "GET").toUpperCase(),
-    hostname: urlObj.hostname,
-    path: urlObj.pathname,
-    query: Object.fromEntries(urlObj.searchParams),
-    headers: {
-      host: urlObj.hostname,
-      ...(options.headers as Record<string, string>),
-    },
-    body,
-  });
-
-  const signed = await signer.sign(request);
-  return signed.headers as Record<string, string>;
-};
-
-/**
- * Signs an HTTP request with AWS Signature Version 4 and calls fetch.
- *
- * Reads credentials directly from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
- * AWS_SESSION_TOKEN environment variables. Throws a clear error if the required
- * vars are missing, rather than failing silently during signing.
- *
- * The service is hard-coded to "execute-api" (API Gateway). Region defaults to
- * AWS_REGION env var, falling back to "us-east-1".
- *
- * @param url     - Fully-qualified URL to request
- * @param options - Standard RequestInit options (method, headers, body)
- * @returns       - The same Response you would get from plain fetch()
- */
-export const signedFetch = async (
-  url: string,
-  options: RequestInit = {},
-): Promise<Response> => {
-  const urlObj = new URL(url);
-  const region = process.env.AWS_REGION ?? "us-east-1";
-
-  const signer = new SignatureV4({
-    credentials: credentialsFromEnv(),
-    region,
-    service: "execute-api",
-    sha256: Sha256,
-  });
-
-  // Build a @smithy HttpRequest — this is what SignatureV4.sign() expects.
-  const body = options.body as string | undefined;
   const request = new HttpRequest({
     method: (options.method ?? "GET").toUpperCase(),
     hostname: urlObj.hostname,
@@ -176,17 +85,114 @@ export const signedFetch = async (
       host: urlObj.hostname,
       ...(options.headers as Record<string, string>),
     },
-    body,
+    body: options.body as string | undefined,
   });
 
   const signed = await signer.sign(request);
-
-  // signed.headers now contains Authorization, x-amz-date, and x-amz-security-token (if STS).
-  return fetch(url, {
-    ...options,
-    headers: signed.headers,
-  });
+  return signed.headers as Record<string, string>;
 };
+
+/** Hash of the String-to-Sign's canonical request, for comparing with API Gateway's echo. */
+const clientCanonicalHash = (
+  url: string,
+  method: string,
+  signedHeaders: Record<string, string>,
+): string => {
+  const urlObj = new URL(url);
+  const names = /SignedHeaders=([^,]+)/.exec(signedHeaders.authorization)?.[1] ?? "";
+  const canonicalHeaders = names
+    .split(";")
+    .map((name) => `${name}:${String(signedHeaders[name]).trim()}\n`)
+    .join("");
+  const query = [...urlObj.searchParams.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("&");
+  const canonicalRequest = [
+    method,
+    urlObj.pathname,
+    query,
+    canonicalHeaders,
+    names,
+    signedHeaders["x-amz-content-sha256"],
+  ].join("\n");
+  return createHash("sha256").update(canonicalRequest).digest("hex");
+};
+
+const MAX_SIGNATURE_RETRIES = 2;
+const SIGNATURE_MISMATCH = /signature we calculated does not match/i;
+
+/**
+ * Signs and sends a request, re-signing with a fresh date when API Gateway rejects a
+ * correct signature. A burst of CI runs saw intermittent signature-mismatch 403s on
+ * requests that pass on the next attempt, regardless of which signer sent them. Only
+ * that one 403 message is retried, so unsigned/tampered 403s and real failures surface.
+ * Each retry logs the client hash next to the server's, to show whether the client
+ * signed what it sent.
+ */
+const sendSigned = async (
+  url: string,
+  credentials: AwsCredentialIdentity,
+  options: RequestInit,
+): Promise<Response> => {
+  const method = (options.method ?? "GET").toUpperCase();
+
+  for (let attempt = 0; ; attempt++) {
+    const headers = await signHeaders(url, credentials, options);
+    const response = await fetch(url, { ...options, headers });
+
+    if (response.status !== 403 || attempt >= MAX_SIGNATURE_RETRIES) {
+      return response;
+    }
+
+    const text = await response.clone().text();
+    if (!SIGNATURE_MISMATCH.test(text)) {
+      return response;
+    }
+
+    const serverHash = /String-to-Sign should have been\s+'[^']*\n([0-9a-f]{64})'/.exec(text)?.[1];
+    const clientHash = clientCanonicalHash(url, method, headers);
+    console.warn(
+      `SigV4 signature mismatch on ${method} ${new URL(url).pathname} (attempt ${attempt + 1}); ` +
+        `client canonical hash ${clientHash}, server String-to-Sign hash ${serverHash}; retrying`,
+    );
+  }
+};
+
+/**
+ * Signs an HTTP request using specific credentials and calls fetch.
+ * Useful for testing with assumed role credentials.
+ */
+export const signedFetchWithCredentials = (
+  url: string,
+  credentials: AwsCredentialIdentity,
+  options: RequestInit = {},
+): Promise<Response> => sendSigned(url, credentials, options);
+
+/**
+ * Signs an HTTP request and returns the signed headers (without making the request).
+ * Useful for testing tampered signatures.
+ */
+export const signRequest = async (
+  url: string,
+  options: RequestInit = {},
+): Promise<Record<string, string>> =>
+  signHeaders(url, credentialsFromEnv(), options);
+
+/**
+ * Signs an HTTP request with AWS Signature Version 4 and calls fetch.
+ *
+ * Reads credentials directly from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
+ * AWS_SESSION_TOKEN environment variables. Throws a clear error if the required
+ * vars are missing, rather than failing silently during signing.
+ *
+ * The service is hard-coded to "execute-api" (API Gateway). Region defaults to
+ * AWS_REGION env var, falling back to "us-east-1".
+ */
+export const signedFetch = async (
+  url: string,
+  options: RequestInit = {},
+): Promise<Response> => sendSigned(url, credentialsFromEnv(), options);
 
 /**
  * Lane gating shared by the integration suites that require a deployed API

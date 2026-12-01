@@ -1,4 +1,3 @@
-import { createHash } from "crypto";
 import { signedFetch, signRequest, assumeRole, signedFetchWithCredentials } from "./sigv4Helper";
 
 jest.setTimeout(20000); // end-to-end calls can exceed Jest's 5s default
@@ -221,57 +220,6 @@ describeWithCreds("SigV4 helper behavior and credential handling", () => {
     console.log("signedFetchWithCredentials response:", result.status, responseBody);
 
     expect(result.status).toBe(200);
-  });
-});
-
-// TEMPORARY diagnostics for the CI-only 403 on signedFetchWithCredentials GET /test.
-// Run with test_name_pattern=probe; delete once the cause is found.
-describeWithCreds("probe: isolate signature mismatch", () => {
-  let apiBaseUrl: string;
-
-  beforeAll(() => {
-    apiBaseUrl = mustGetBaseUrl();
-  });
-
-  it("probe 1: signedFetch (env creds) GET /test", async () => {
-    const result = await signedFetch(`${apiBaseUrl}/test`, { method: "GET" });
-    console.log("probe 1:", result.status, await result.text());
-    expect(result.status).toBe(200);
-  });
-
-  it("probe 2: client-side canonical hash vs server for GET /test", async () => {
-    const url = new URL(`${apiBaseUrl}/test`);
-    const signed = await signRequest(url.toString(), { method: "GET" });
-    const signedNames = /SignedHeaders=([^,]+)/.exec(signed.authorization)?.[1] ?? "";
-    const canonicalHeaders = signedNames
-      .split(";")
-      .map((name) => `${name}:${String(signed[name]).trim()}\n`)
-      .join("");
-    const canonicalRequest = [
-      "GET",
-      url.pathname,
-      "",
-      canonicalHeaders,
-      signedNames,
-      signed["x-amz-content-sha256"],
-    ].join("\n");
-    const stringToSign = [
-      "AWS4-HMAC-SHA256",
-      signed["x-amz-date"],
-      /Credential=[^/]+\/([^,]+)/.exec(signed.authorization)?.[1],
-      createHash("sha256").update(canonicalRequest).digest("hex"),
-    ].join("\n");
-
-    const result = await fetch(url, { method: "GET", headers: signed });
-    const text = await result.text();
-    const serverHash = /String-to-Sign should have been\s+'[^']*\n([0-9a-f]{64})'/.exec(text)?.[1];
-    console.log("probe 2:", {
-      status: result.status,
-      signedNames,
-      clientCanonicalHash: createHash("sha256").update(canonicalRequest).digest("hex"),
-      serverStringToSignHash: serverHash,
-      clientStringToSign: stringToSign,
-    });
   });
 });
 
