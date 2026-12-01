@@ -217,7 +217,7 @@ describeWithCreds("SigV4 helper behavior and credential handling", () => {
     );
 
     const responseBody = await result.text();
-    console.log("signedFetchWithCredentials response:", result.status, responseBody.slice(0, 200));
+    console.log("signedFetchWithCredentials response:", result.status, responseBody);
 
     expect(result.status).toBe(200);
   });
