@@ -1,7 +1,8 @@
-import { SignatureV4 } from "@smithy/signature-v4";
+import { createHash, createHmac } from "node:crypto";
 import { Sha256 } from "@aws-crypto/sha256-js";
+import { AssumeRoleCommand, STSClient } from "@aws-sdk/client-sts";
 import { HttpRequest } from "@smithy/core/protocols";
-import { STSClient, AssumeRoleCommand } from "@aws-sdk/client-sts";
+import { SignatureV4 } from "@smithy/signature-v4";
 import type { AwsCredentialIdentity } from "@smithy/types";
 
 /**
@@ -25,6 +26,113 @@ const credentialsFromEnv = (): AwsCredentialIdentity => {
     secretAccessKey,
     sessionToken: process.env.AWS_SESSION_TOKEN,
   };
+};
+
+const sha256Hex = (data: string): string =>
+  createHash("sha256").update(data).digest("hex");
+
+const hmacSha256 = (key: string | Buffer, data: string): Buffer =>
+  createHmac("sha256", key).update(data).digest();
+
+/**
+ * Rebuilds the SigV4 canonical request and signature from the signed headers
+ * without using @smithy/signature-v4, so a mismatch can be attributed to the
+ * signer or to the gateway. Assumes path segments need no extra URI encoding
+ * (true for the routes under test).
+ */
+export const recomputeSigV4 = (args: {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  secretAccessKey: string;
+}): { canonicalRequestHash: string; signatureMatchesHeader: boolean } | undefined => {
+  const headers = Object.fromEntries(
+    Object.entries(args.headers).map(([name, value]) => [name.toLowerCase(), value]),
+  );
+  const auth = headers.authorization ?? "";
+  const credential = /Credential=([^,\s]+)/.exec(auth)?.[1];
+  const signedHeaderList = /SignedHeaders=([^,\s]+)/.exec(auth)?.[1];
+  const headerSignature = /Signature=([a-f0-9]+)/.exec(auth)?.[1];
+  if (!credential || !signedHeaderList || !headerSignature) {
+    return undefined;
+  }
+
+  const [, dateStamp, region, service] = credential.split("/");
+  const urlObj = new URL(args.url);
+  const canonicalQuery = [...urlObj.searchParams]
+    .map(([key, value]) => [encodeURIComponent(key), encodeURIComponent(value)])
+    .sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1))
+    .map(([key, value]) => `${key}=${value}`)
+    .join("&");
+  const canonicalHeaders = signedHeaderList
+    .split(";")
+    .map((name) => `${name}:${String(headers[name]).trim().replace(/\s+/g, " ")}\n`)
+    .join("");
+
+  const canonicalRequest = [
+    args.method.toUpperCase(),
+    urlObj.pathname,
+    canonicalQuery,
+    canonicalHeaders,
+    signedHeaderList,
+    headers["x-amz-content-sha256"],
+  ].join("\n");
+
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    headers["x-amz-date"],
+    `${dateStamp}/${region}/${service}/aws4_request`,
+    sha256Hex(canonicalRequest),
+  ].join("\n");
+
+  const signingKey = [dateStamp, region, service, "aws4_request"].reduce<string | Buffer>(
+    (key, part) => hmacSha256(key, part),
+    `AWS4${args.secretAccessKey}`,
+  );
+  const signature = createHmac("sha256", signingKey).update(stringToSign).digest("hex");
+
+  return {
+    canonicalRequestHash: sha256Hex(canonicalRequest),
+    signatureMatchesHeader: signature === headerSignature,
+  };
+};
+
+/**
+ * On API Gateway's signature-mismatch 403, prints what the client signed next to
+ * what the server says it expected, plus the request IDs AWS Support needs. If
+ * the canonical hashes match and the recomputed signature matches the header, the
+ * client signed correctly and the gateway rejected it. Never throws: diagnostics
+ * must not change a test's outcome.
+ */
+const logSignatureMismatch = async (
+  response: Response,
+  request: { method: string; url: string; headers: Record<string, string>; secretAccessKey: string },
+): Promise<void> => {
+  try {
+    if (response.status !== 403) {
+      return;
+    }
+    const body = await response.clone().text();
+    if (!body.includes("signature we calculated")) {
+      return;
+    }
+
+    const serverStringToSignHash = /String-to-Sign should have been\s+'[^']*?([0-9a-f]{64})'/.exec(body)?.[1];
+    const local = recomputeSigV4(request);
+    console.log("SigV4 mismatch diagnostics:", {
+      method: request.method,
+      path: new URL(request.url).pathname,
+      xAmzDate: request.headers["x-amz-date"],
+      requestId: response.headers.get("x-amzn-requestid"),
+      apigwId: response.headers.get("x-amz-apigw-id"),
+      clientCanonicalRequestHash: local?.canonicalRequestHash,
+      serverCanonicalRequestHash: serverStringToSignHash,
+      canonicalRequestsMatch: local?.canonicalRequestHash === serverStringToSignHash,
+      clientSignatureRecomputesCorrectly: local?.signatureMatchesHeader,
+    });
+  } catch (error) {
+    console.log("SigV4 mismatch diagnostics failed:", error);
+  }
 };
 
 /**
@@ -95,10 +203,17 @@ export const signedFetchWithCredentials = async (
 
   const signed = await signer.sign(request);
 
-  return fetch(url, {
+  const result = await fetch(url, {
     ...options,
     headers: signed.headers,
   });
+  await logSignatureMismatch(result, {
+    method: request.method,
+    url,
+    headers: signed.headers as Record<string, string>,
+    secretAccessKey: credentials.secretAccessKey,
+  });
+  return result;
 };
 
 /**
@@ -156,9 +271,10 @@ export const signedFetch = async (
 ): Promise<Response> => {
   const urlObj = new URL(url);
   const region = process.env.AWS_REGION ?? "us-east-1";
+  const credentials = credentialsFromEnv();
 
   const signer = new SignatureV4({
-    credentials: credentialsFromEnv(),
+    credentials,
     region,
     service: "execute-api",
     sha256: Sha256,
@@ -182,10 +298,17 @@ export const signedFetch = async (
   const signed = await signer.sign(request);
 
   // signed.headers now contains Authorization, x-amz-date, and x-amz-security-token (if STS).
-  return fetch(url, {
+  const result = await fetch(url, {
     ...options,
     headers: signed.headers,
   });
+  await logSignatureMismatch(result, {
+    method: request.method,
+    url,
+    headers: signed.headers as Record<string, string>,
+    secretAccessKey: credentials.secretAccessKey,
+  });
+  return result;
 };
 
 /**
