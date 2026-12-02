@@ -1,15 +1,27 @@
-import { request } from "node:https";
-import {
-  assumeRole,
-  hasSigningCredentials,
-  mustGetBaseUrl,
-  signedFetch,
-  signedFetchWithCredentials,
-  signRequest,
-  skipCiOnlyTest,
-} from "./sigv4Helper";
+import { signedFetch, signRequest, assumeRole, signedFetchWithCredentials } from "./sigv4Helper";
 
 jest.setTimeout(20000); // end-to-end calls can exceed Jest's 5s default
+
+const hasSigningCredentials =
+  Boolean(process.env.AWS_ACCESS_KEY_ID) && Boolean(process.env.AWS_SECRET_ACCESS_KEY);
+const isLocalCiOnlySkipMode = Boolean(process.env.DEV_AWS_DEPLOYER_ROLE_ARN);
+
+const skipCiOnlyTest = (reason: string): boolean => {
+  if (!isLocalCiOnlySkipMode) {
+    return false;
+  }
+
+  console.log(`Skipping: ${reason}`);
+  return true;
+};
+
+const mustGetBaseUrl = (): string => {
+  const url = process.env.BASE_URL;
+  if (!url) {
+    throw new Error("BASE_URL is required for SigV4 integration tests");
+  }
+  return url;
+};
 
 const parseJsonOrText = async (result: Response): Promise<any> => {
   const raw = await result.text();
@@ -19,29 +31,6 @@ const parseJsonOrText = async (result: Response): Promise<any> => {
     return raw;
   }
 };
-
-// Sent on its own connection (agent: false => Connection: close). After a signature-mismatch
-// rejection on the shared fetch pool, CI saw the next valid signed GET /test fail intermittently
-// (cause inferred from experiments, not confirmed).
-const postOnFreshConnection = (
-  url: string,
-  requestHeaders: Record<string, string>,
-  payload: string,
-): Promise<Response> =>
-  new Promise((resolve, reject) => {
-    const req = request(url, { method: "POST", headers: requestHeaders, agent: false }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer) => chunks.push(chunk));
-      res.on("end", () =>
-        // 500 stands in for a missing status so Response() doesn't throw; it still fails a 403 assertion.
-        resolve(new Response(Buffer.concat(chunks).toString("utf8"), { status: res.statusCode ?? 500 }),
-        ),
-      );
-    });
-    req.setTimeout(10000, () => req.destroy(new Error("Request timed out after 10s")));
-    req.on("error", reject);
-    req.end(payload);
-  });
 
 const body = JSON.stringify({
   transactionReferenceId: "550e8400-e29b-41d4-a716-446655440000",
@@ -76,7 +65,7 @@ const headers: Record<string, string> = {
  *   BASE_URL=https://<api-id>.execute-api.us-east-1.amazonaws.com/<stage> \
  *   AWS_REGION=us-east-1 npx jest sigv4Smoke
  */
-const describeWithCreds = hasSigningCredentials() ? describe : describe.skip;
+const describeWithCreds = hasSigningCredentials ? describe : describe.skip;
 
 describeWithCreds("SigV4 enforcement on protected endpoints", () => {
   let apiBaseUrl: string;
@@ -120,6 +109,36 @@ describeWithCreds("SigV4 enforcement on protected endpoints", () => {
     }
   });
 
+  it("tampered signature returns 403", async () => {
+    const signedHeaders = await signRequest(`${apiBaseUrl}/init`, {
+      method: "POST",
+      headers,
+      body,
+    });
+
+    const tamperedAuth = signedHeaders.authorization.replace(
+      /Signature=[a-f0-9]+/,
+      "Signature=0000000000000000000000000000000000000000000000000000000000000000"
+    );
+
+    const result = await fetch(`${apiBaseUrl}/init`, {
+      method: "POST",
+      headers: {
+        ...signedHeaders,
+        authorization: tamperedAuth,
+      },
+      body,
+    });
+
+    const data = await parseJsonOrText(result);
+    console.log("Tampered signature response:", result.status, data);
+
+    expect(result.status).toBe(403);
+    if (typeof data === "object" && data !== null) {
+      expect(data).toHaveProperty("message");
+      expect((data as { message: string }).message).toMatch(/signature|Forbidden/i);
+    }
+  });
 });
 
 describeWithCreds("Unsigned auth rejection", () => {
@@ -197,18 +216,9 @@ describeWithCreds("SigV4 helper behavior and credential handling", () => {
       { method: "GET" },
     );
 
-    if (result.status !== 200) {
-      // The request IDs are what an AWS Support case needs to trace a gateway-side rejection.
-      console.log(
-        "GET /test unexpected response:",
-        result.status,
-        {
-          requestId: result.headers.get("x-amzn-requestid"),
-          apigwId: result.headers.get("x-amz-apigw-id"),
-        },
-        await parseJsonOrText(result),
-      );
-    }
+    const responseBody = await result.text();
+    console.log("signedFetchWithCredentials response:", result.status, responseBody);
+
     expect(result.status).toBe(200);
   });
 });
@@ -308,44 +318,6 @@ describeLambdaAuth("Lambda-level authorization", () => {
     if (typeof data === "object" && data !== null) {
       expect(data).toHaveProperty("message");
       expect((data as { message: string }).message).toContain("Client not registered");
-    }
-  });
-});
-
-// Keep this last: when it ran before the signed GET /test call, that call failed
-// intermittently in CI with a signature-mismatch 403. Order matters; cause not confirmed.
-describeWithCreds("Tampered signature", () => {
-  let apiBaseUrl: string;
-
-  beforeAll(() => {
-    apiBaseUrl = mustGetBaseUrl();
-  });
-
-  it("tampered signature returns 403", async () => {
-    const signedHeaders = await signRequest(`${apiBaseUrl}/init`, {
-      method: "POST",
-      headers,
-      body,
-    });
-
-    const tamperedAuth = signedHeaders.authorization.replace(
-      /Signature=[a-f0-9]+/,
-      "Signature=0000000000000000000000000000000000000000000000000000000000000000"
-    );
-
-    const result = await postOnFreshConnection(
-      `${apiBaseUrl}/init`,
-      { ...signedHeaders, authorization: tamperedAuth },
-      body,
-    );
-
-    const data = await parseJsonOrText(result);
-    console.log("Tampered signature response:", result.status, data);
-
-    expect(result.status).toBe(403);
-    if (typeof data === "object" && data !== null) {
-      expect(data).toHaveProperty("message");
-      expect((data as { message: string }).message).toMatch(/signature|Forbidden/i);
     }
   });
 });
