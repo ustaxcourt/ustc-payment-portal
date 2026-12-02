@@ -19,16 +19,6 @@ on:
         required: false
         default: "1"
         type: string
-      warmup_seconds:
-        description: "Seconds to sleep after credentials are issued, before the first test (0-600). Tests whether fresh STS credentials cause early signature-mismatch 403s"
-        required: false
-        default: "0"
-        type: string
-      pause_seconds:
-        description: "Seconds to sleep between repetitions (0-600). Tests whether a quiet period before a run makes its first requests fail"
-        required: false
-        default: "0"
-        type: string
       test_unauthorized_role_arn:
         description: "Optional role ARN for the Lambda-level authorization test (blank skips it)"
         required: false
@@ -49,7 +39,7 @@ env:
 jobs:
   sigv4_smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -75,24 +65,10 @@ jobs:
           TEST_UNAUTHORIZED_ROLE_ARN: ${{ inputs.test_unauthorized_role_arn }}
           TEST_NAME_PATTERN: ${{ inputs.test_name_pattern }}
           REPEAT_COUNT: ${{ inputs.repeat_count }}
-          WARMUP_SECONDS: ${{ inputs.warmup_seconds }}
-          PAUSE_SECONDS: ${{ inputs.pause_seconds }}
         run: |
           echo "Running SigV4 smoke test against: $BASE_URL"
-          if ! [[ "$WARMUP_SECONDS" =~ ^[0-9]+$ ]] || [ "$WARMUP_SECONDS" -gt 600 ]; then
-            echo "::error::warmup_seconds must be an integer from 0 to 600 (got '$WARMUP_SECONDS')"
-            exit 1
-          fi
-          if ! [[ "$PAUSE_SECONDS" =~ ^[0-9]+$ ]] || [ "$PAUSE_SECONDS" -gt 600 ]; then
-            echo "::error::pause_seconds must be an integer from 0 to 600 (got '$PAUSE_SECONDS')"
-            exit 1
-          fi
-          if [ "$WARMUP_SECONDS" -gt 0 ]; then
-            echo "Sleeping ${WARMUP_SECONDS}s before the first test"
-            sleep "$WARMUP_SECONDS"
-          fi
           if ! [[ "$REPEAT_COUNT" =~ ^[0-9]+$ ]] || [ "$REPEAT_COUNT" -lt 1 ] || [ "$REPEAT_COUNT" -gt 100 ]; then
-            echo "::error::repeat_count must be an integer from 1 to 100(got '$REPEAT_COUNT')"
+            echo "::error::repeat_count must be an integer from 1 to 100 (got '$REPEAT_COUNT')"
             exit 1
           fi
 
@@ -105,10 +81,6 @@ jobs:
               npm run test:integration:sigv4 || failures=$((failures + 1))
             fi
             echo "::endgroup::"
-            if [ "$PAUSE_SECONDS" -gt 0 ] && [ "$i" -lt "$REPEAT_COUNT" ]; then
-              echo "Pausing ${PAUSE_SECONDS}s before run $((i + 1))"
-              sleep "$PAUSE_SECONDS"
-            fi
           done
 
           echo "Failed runs: $failures of $REPEAT_COUNT"
