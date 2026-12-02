@@ -120,33 +120,6 @@ describeWithCreds("SigV4 enforcement on protected endpoints", () => {
     }
   });
 
-  it("tampered signature returns 403", async () => {
-    const signedHeaders = await signRequest(`${apiBaseUrl}/init`, {
-      method: "POST",
-      headers,
-      body,
-    });
-
-    const tamperedAuth = signedHeaders.authorization.replace(
-      /Signature=[a-f0-9]+/,
-      "Signature=0000000000000000000000000000000000000000000000000000000000000000"
-    );
-
-    const result = await postOnFreshConnection(
-      `${apiBaseUrl}/init`,
-      { ...signedHeaders, authorization: tamperedAuth },
-      body,
-    );
-
-    const data = await parseJsonOrText(result);
-    console.log("Tampered signature response:", result.status, data);
-
-    expect(result.status).toBe(403);
-    if (typeof data === "object" && data !== null) {
-      expect(data).toHaveProperty("message");
-      expect((data as { message: string }).message).toMatch(/signature|Forbidden/i);
-    }
-  });
 });
 
 describeWithCreds("Unsigned auth rejection", () => {
@@ -224,6 +197,9 @@ describeWithCreds("SigV4 helper behavior and credential handling", () => {
       { method: "GET" },
     );
 
+    if (result.status !== 200) {
+      console.log("GET /test unexpected response:", result.status, await parseJsonOrText(result));
+    }
     expect(result.status).toBe(200);
   });
 });
@@ -323,6 +299,44 @@ describeLambdaAuth("Lambda-level authorization", () => {
     if (typeof data === "object" && data !== null) {
       expect(data).toHaveProperty("message");
       expect((data as { message: string }).message).toContain("Client not registered");
+    }
+  });
+});
+
+// Keep this last: when it ran before the signed GET /test call, that call failed
+// intermittently in CI with a signature-mismatch 403. Order matters; cause not confirmed.
+describeWithCreds("Tampered signature", () => {
+  let apiBaseUrl: string;
+
+  beforeAll(() => {
+    apiBaseUrl = mustGetBaseUrl();
+  });
+
+  it("tampered signature returns 403", async () => {
+    const signedHeaders = await signRequest(`${apiBaseUrl}/init`, {
+      method: "POST",
+      headers,
+      body,
+    });
+
+    const tamperedAuth = signedHeaders.authorization.replace(
+      /Signature=[a-f0-9]+/,
+      "Signature=0000000000000000000000000000000000000000000000000000000000000000"
+    );
+
+    const result = await postOnFreshConnection(
+      `${apiBaseUrl}/init`,
+      { ...signedHeaders, authorization: tamperedAuth },
+      body,
+    );
+
+    const data = await parseJsonOrText(result);
+    console.log("Tampered signature response:", result.status, data);
+
+    expect(result.status).toBe(403);
+    if (typeof data === "object" && data !== null) {
+      expect(data).toHaveProperty("message");
+      expect((data as { message: string }).message).toMatch(/signature|Forbidden/i);
     }
   });
 });

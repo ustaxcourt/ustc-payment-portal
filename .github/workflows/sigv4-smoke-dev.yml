@@ -14,6 +14,11 @@ on:
         required: false
         default: ""
         type: string
+      repeat_count:
+        description: "Times to run the suite (1-50). Each run is a fresh Jest process; all runs execute and failures are tallied"
+        required: false
+        default: "1"
+        type: string
       test_unauthorized_role_arn:
         description: "Optional role ARN for the Lambda-level authorization test (blank skips it)"
         required: false
@@ -59,10 +64,24 @@ jobs:
           BASE_URL: ${{ inputs.base_url }}
           TEST_UNAUTHORIZED_ROLE_ARN: ${{ inputs.test_unauthorized_role_arn }}
           TEST_NAME_PATTERN: ${{ inputs.test_name_pattern }}
+          REPEAT_COUNT: ${{ inputs.repeat_count }}
         run: |
           echo "Running SigV4 smoke test against: $BASE_URL"
-          if [ -n "$TEST_NAME_PATTERN" ]; then
-            npm run test:integration:sigv4 -- -t "$TEST_NAME_PATTERN"
-          else
-            npm run test:integration:sigv4
+          if ! [[ "$REPEAT_COUNT" =~ ^[0-9]+$ ]] || [ "$REPEAT_COUNT" -lt 1 ] || [ "$REPEAT_COUNT" -gt 50 ]; then
+            echo "::error::repeat_count must be an integer from 1 to 50 (got '$REPEAT_COUNT')"
+            exit 1
           fi
+
+          failures=0
+          for i in $(seq 1 "$REPEAT_COUNT"); do
+            echo "::group::Run $i of $REPEAT_COUNT"
+            if [ -n "$TEST_NAME_PATTERN" ]; then
+              npm run test:integration:sigv4 -- -t "$TEST_NAME_PATTERN" || failures=$((failures + 1))
+            else
+              npm run test:integration:sigv4 || failures=$((failures + 1))
+            fi
+            echo "::endgroup::"
+          done
+
+          echo "Failed runs: $failures of $REPEAT_COUNT"
+          [ "$failures" -eq 0 ]
