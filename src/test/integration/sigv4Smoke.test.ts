@@ -198,7 +198,16 @@ describeWithCreds("SigV4 helper behavior and credential handling", () => {
     );
 
     if (result.status !== 200) {
-      console.log("GET /test unexpected response:", result.status, await parseJsonOrText(result));
+      // The request IDs are what an AWS Support case needs to trace a gateway-side rejection.
+      console.log(
+        "GET /test unexpected response:",
+        result.status,
+        {
+          requestId: result.headers.get("x-amzn-requestid"),
+          apigwId: result.headers.get("x-amz-apigw-id"),
+        },
+        await parseJsonOrText(result),
+      );
     }
     expect(result.status).toBe(200);
   });
