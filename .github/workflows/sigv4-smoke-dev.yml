@@ -15,7 +15,7 @@ on:
         default: ""
         type: string
       repeat_count:
-        description: "Times to run the suite (1-50). Each run is a fresh Jest process; all runs execute and failures are tallied"
+        description: "Times to run the suite (1-100). Each run is a fresh Jest process; all runs execute and failures are tallied"
         required: false
         default: "1"
         type: string
@@ -67,8 +67,8 @@ jobs:
           REPEAT_COUNT: ${{ inputs.repeat_count }}
         run: |
           echo "Running SigV4 smoke test against: $BASE_URL"
-          if ! [[ "$REPEAT_COUNT" =~ ^[0-9]+$ ]] || [ "$REPEAT_COUNT" -lt 1 ] || [ "$REPEAT_COUNT" -gt 50 ]; then
-            echo "::error::repeat_count must be an integer from 1 to 50 (got '$REPEAT_COUNT')"
+          if ! [[ "$REPEAT_COUNT" =~ ^[0-9]+$ ]] || [ "$REPEAT_COUNT" -lt 1 ] || [ "$REPEAT_COUNT" -gt 100 ]; then
+            echo "::error::repeat_count must be an integer from 1 to 100(got '$REPEAT_COUNT')"
             exit 1
           fi
 
