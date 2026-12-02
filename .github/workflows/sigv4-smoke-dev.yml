@@ -19,6 +19,11 @@ on:
         required: false
         default: "1"
         type: string
+      warmup_seconds:
+        description: "Seconds to sleep after credentials are issued, before the first test (0-600). Tests whether fresh STS credentials cause early signature-mismatch 403s"
+        required: false
+        default: "0"
+        type: string
       test_unauthorized_role_arn:
         description: "Optional role ARN for the Lambda-level authorization test (blank skips it)"
         required: false
@@ -65,8 +70,17 @@ jobs:
           TEST_UNAUTHORIZED_ROLE_ARN: ${{ inputs.test_unauthorized_role_arn }}
           TEST_NAME_PATTERN: ${{ inputs.test_name_pattern }}
           REPEAT_COUNT: ${{ inputs.repeat_count }}
+          WARMUP_SECONDS: ${{ inputs.warmup_seconds }}
         run: |
           echo "Running SigV4 smoke test against: $BASE_URL"
+          if ! [[ "$WARMUP_SECONDS" =~ ^[0-9]+$ ]] || [ "$WARMUP_SECONDS" -gt 600 ]; then
+            echo "::error::warmup_seconds must be an integer from 0 to 600 (got '$WARMUP_SECONDS')"
+            exit 1
+          fi
+          if [ "$WARMUP_SECONDS" -gt 0 ]; then
+            echo "Sleeping ${WARMUP_SECONDS}s before the first test"
+            sleep "$WARMUP_SECONDS"
+          fi
           if ! [[ "$REPEAT_COUNT" =~ ^[0-9]+$ ]] || [ "$REPEAT_COUNT" -lt 1 ] || [ "$REPEAT_COUNT" -gt 100 ]; then
             echo "::error::repeat_count must be an integer from 1 to 100(got '$REPEAT_COUNT')"
             exit 1
