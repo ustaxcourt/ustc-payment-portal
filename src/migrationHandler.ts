@@ -32,6 +32,7 @@ type MigrationHandlerEvent = {
   // Required for the destructive `rollback` command; must be true or the
   // handler refuses to roll back. Guards against accidental invocation.
   confirm?: boolean;
+  transactionReferenceId?: string;
 };
 
 type MigrationHandlerResult = {
@@ -658,7 +659,8 @@ export const migrationHandler = async (
   }
   if (command === "show-users") return showUsers();
   if (command === "show-databases") return showDatabases();
-  if (command === "debug-transactions") return debugTransactions();
+  if (command === "debug-transactions")
+    return debugTransactions(event?.transactionReferenceId);
 
   const dbLabel = process.env.RDS_DB_NAME ?? "(local)";
   if (command === "rollback" && event?.confirm !== true) {
