@@ -517,6 +517,28 @@ describe("migrationHandler", () => {
               total: "2040000",
             },
           ],
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              agency_tracking_id: "agency_1",
+              paygov_tracking_id: "paygov_1",
+              transaction_reference_id: "ref_1",
+              transaction_status: "completed",
+              payment_status: "paid",
+              created_at: "2024-10-01T00:00:00.000Z",
+              last_updated_at: "2024-10-01T00:00:00.000Z",
+            },
+            {
+              agency_tracking_id: "agency_2",
+              paygov_tracking_id: "paygov_2",
+              transaction_reference_id: "ref_2",
+              transaction_status: "pending",
+              payment_status: "unpaid",
+              created_at: "2024-10-02T00:00:00.000Z",
+              last_updated_at: "2024-10-02T00:00:00.000Z",
+            },
+          ],
         });
 
       const result = await migrationHandler({
@@ -549,6 +571,26 @@ describe("migrationHandler", () => {
                 year: 2025,
                 count: "34000",
                 total: "2040000",
+              },
+            ],
+            transactions: [
+              {
+                agency_tracking_id: "agency_1",
+                paygov_tracking_id: "paygov_1",
+                transaction_reference_id: "ref_1",
+                transaction_status: "completed",
+                payment_status: "paid",
+                created_at: "2024-10-01T00:00:00.000Z",
+                last_updated_at: "2024-10-01T00:00:00.000Z",
+              },
+              {
+                agency_tracking_id: "agency_2",
+                paygov_tracking_id: "paygov_2",
+                transaction_reference_id: "ref_2",
+                transaction_status: "pending",
+                payment_status: "unpaid",
+                created_at: "2024-10-02T00:00:00.000Z",
+                last_updated_at: "2024-10-02T00:00:00.000Z",
               },
             ],
           },
