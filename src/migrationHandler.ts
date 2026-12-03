@@ -32,7 +32,6 @@ type MigrationHandlerEvent = {
   // Required for the destructive `rollback` command; must be true or the
   // handler refuses to roll back. Guards against accidental invocation.
   confirm?: boolean;
-  transactionReferenceId?: string;
 };
 
 type MigrationHandlerResult = {
@@ -213,7 +212,7 @@ const getSeedsDirectory = (): string => {
   return path.join(__dirname, "..", "db", "seeds");
 };
 
-export const debugTransactions = async (transactionReferenceId?: string) => {
+export const debugTransactions = async () => {
   const knexInstance = await getApplicationKnex();
 
   try {
@@ -224,7 +223,6 @@ export const debugTransactions = async (transactionReferenceId?: string) => {
         MAX(created_at)::text AS "maxCreatedAt"
       FROM transactions
     `);
-
     const yearly = await knexInstance.raw(`
       SELECT
         EXTRACT(YEAR FROM created_at) AS year,
@@ -235,36 +233,6 @@ export const debugTransactions = async (transactionReferenceId?: string) => {
       ORDER BY year
     `);
 
-    const transactions = transactionReferenceId
-      ? await knexInstance.raw(
-          `
-            SELECT
-              agency_tracking_id,
-              paygov_tracking_id,
-              transaction_reference_id,
-              transaction_status,
-              payment_status,
-              created_at,
-              last_updated_at
-            FROM public.transactions
-            WHERE transaction_reference_id = ?
-          `,
-          [transactionReferenceId],
-        )
-      : await knexInstance.raw(`
-          SELECT
-            agency_tracking_id,
-            paygov_tracking_id,
-            transaction_reference_id,
-            transaction_status,
-            payment_status,
-            created_at,
-            last_updated_at
-          FROM public.transactions
-          ORDER BY agency_tracking_id ASC
-          LIMIT 100
-        `);
-
     return {
       statusCode: 200,
       body: JSON.stringify(
@@ -272,7 +240,6 @@ export const debugTransactions = async (transactionReferenceId?: string) => {
           database: process.env.RDS_DB_NAME,
           summary: summary.rows[0],
           yearly: yearly.rows,
-          transactions: transactions.rows,
         },
         null,
         2,
@@ -659,8 +626,7 @@ export const migrationHandler = async (
   }
   if (command === "show-users") return showUsers();
   if (command === "show-databases") return showDatabases();
-  if (command === "debug-transactions")
-    return debugTransactions(event?.transactionReferenceId);
+  if (command === "debug-transactions") return debugTransactions();
 
   const dbLabel = process.env.RDS_DB_NAME ?? "(local)";
   if (command === "rollback" && event?.confirm !== true) {
