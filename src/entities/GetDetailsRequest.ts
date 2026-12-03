@@ -35,8 +35,7 @@ export class GetRequestRequest extends SoapRequest {
   ): Promise<PayGovGetDetailsTransaction> => {
     const params: GetRequestRequestParams = {
       tcs_app_id: this.tcsAppId,
-      agency_tracking_id: this.agencyTrackingId,
-      // paygov_tracking_id: this.payGovTrackingId,
+      paygov_tracking_id: this.payGovTrackingId,
     };
 
     const responseBody = await SoapRequest.prototype.makeRequest(
