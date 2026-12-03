@@ -27,17 +27,14 @@ const canonicalHashOf = (url: string, init: FetchInit): string => {
   return result.canonicalRequestHash;
 };
 
-// Mirrors API Gateway's JSON-wrapped mismatch body, including the echoed session token.
+// Matches the real gateway body: raw newlines inside the "message" string make it invalid JSON.
 const mismatchResponse = (stringToSignHash: string): Response =>
   new Response(
-    JSON.stringify({
-      message:
-        "The request signature we calculated does not match the signature you provided.\n\n" +
-        "The Canonical String for this request should have been\n" +
-        `'GET\n/dev/test\n\nhost:abc123.execute-api.us-east-1.amazonaws.com\nx-amz-security-token:${FAKE_CREDENTIALS.sessionToken}\n'\n\n` +
-        "The String-to-Sign should have been\n" +
-        `'AWS4-HMAC-SHA256\n20261203T000000Z\n20261203/us-east-1/execute-api/aws4_request\n${stringToSignHash}'\n`,
-    }),
+    '{"message":"The request signature we calculated does not match the signature you provided.\n\n' +
+      "The Canonical String for this request should have been\n" +
+      `'GET\n/dev/test\n\nhost:abc123.execute-api.us-east-1.amazonaws.com\nx-amz-security-token:${FAKE_CREDENTIALS.sessionToken}\n'\n\n` +
+      "The String-to-Sign should have been\n" +
+      `'AWS4-HMAC-SHA256\n20261203T000000Z\n20261203/us-east-1/execute-api/aws4_request\n${stringToSignHash}'\n"}`,
     { status: 403, headers: { "x-amzn-requestid": "req-1", "x-amz-apigw-id": "apigw-1" } },
   );
 
@@ -105,10 +102,10 @@ describe("sigv4Helper", () => {
   });
 
   describe("redactSigV4Secrets", () => {
-    it("masks the session token echoed in a parsed mismatch body", async () => {
-      const parsed = await mismatchResponse("a".repeat(64)).json();
+    it("masks the session token echoed in a mismatch body", async () => {
+      const body = await mismatchResponse("a".repeat(64)).text();
 
-      const logged = redactSigV4Secrets(parsed);
+      const logged = redactSigV4Secrets(body);
 
       expect(logged).not.toContain(FAKE_CREDENTIALS.sessionToken);
       expect(logged).toContain("x-amz-security-token:[REDACTED]");

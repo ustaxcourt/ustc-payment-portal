@@ -98,19 +98,6 @@ export const redactSigV4Secrets = (value: unknown): string => {
     .replace(/(Signature=)[0-9a-f]+/g, "$1[REDACTED]");
 };
 
-/** The raw JSON body has escaped "\n"s; the String-to-Sign regex only matches the parsed message. */
-const errorMessageText = (raw: string): string => {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed === "object" && parsed !== null && "message" in parsed && typeof parsed.message === "string") {
-      return parsed.message;
-    }
-  } catch {
-    // not JSON
-  }
-  return raw;
-};
-
 type SignedRequestRecord = {
   method: string;
   url: string;
@@ -128,7 +115,7 @@ const diagnoseSignatureMismatch = async (
     if (response.status !== 403) {
       return { clientSignedCorrectly: false };
     }
-    const body = errorMessageText(await response.clone().text());
+    const body = await response.clone().text();
     if (!body.includes("signature we calculated")) {
       return { clientSignedCorrectly: false };
     }
