@@ -5,11 +5,7 @@ import { HttpRequest } from "@smithy/core/protocols";
 import { SignatureV4 } from "@smithy/signature-v4";
 import type { AwsCredentialIdentity } from "@smithy/types";
 
-/**
- * Reads AWS credentials directly from environment variables.
- * Avoids defaultProvider() from @aws-sdk/credential-provider-node, which uses
- * ESM dynamic imports that break Jest without --experimental-vm-modules.
- */
+/** Reads env directly: defaultProvider()'s ESM dynamic imports break Jest. */
 const credentialsFromEnv = (): AwsCredentialIdentity => {
   const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
   const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
@@ -34,12 +30,8 @@ const sha256Hex = (data: string): string =>
 const hmacSha256 = (key: string | Buffer, data: string): Buffer =>
   createHmac("sha256", key).update(data).digest();
 
-/**
- * Rebuilds the SigV4 canonical request and signature from the signed headers
- * without using @smithy/signature-v4, so a mismatch can be attributed to the
- * signer or to the gateway. Assumes path segments need no extra URI encoding
- * (true for the routes under test).
- */
+/** Recomputes SigV4 independently of smithy, to tell a signer bug from a gateway rejection.
+ * Assumes paths need no extra URI encoding (true for the routes under test). */
 export const recomputeSigV4 = (args: {
   method: string;
   url: string;
@@ -97,28 +89,55 @@ export const recomputeSigV4 = (args: {
   };
 };
 
-/**
- * On API Gateway's signature-mismatch 403, prints what the client signed next to
- * what the server says it expected, plus the request IDs AWS Support needs. If
- * the canonical hashes match and the recomputed signature matches the header, the
- * client signed correctly and the gateway rejected it. Never throws: diagnostics
- * must not change a test's outcome.
- */
-const logSignatureMismatch = async (
+/** API Gateway's mismatch body echoes the signed session token; mask it before logging. */
+export const redactSigV4Secrets = (value: unknown): string => {
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+  return text
+    .replace(/(x-amz-security-token\s*[:=]\s*)[^\s'"\\,&]+/gi, "$1[REDACTED]")
+    .replace(/(Credential=)[^/\s'"\\,]+/g, "$1[REDACTED]")
+    .replace(/(Signature=)[0-9a-f]+/g, "$1[REDACTED]");
+};
+
+/** The raw JSON body has escaped "\n"s; the String-to-Sign regex only matches the parsed message. */
+const errorMessageText = (raw: string): string => {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === "object" && parsed !== null && "message" in parsed && typeof parsed.message === "string") {
+      return parsed.message;
+    }
+  } catch {
+    // not JSON
+  }
+  return raw;
+};
+
+type SignedRequestRecord = {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  secretAccessKey: string;
+};
+
+/** Logs mismatch diagnostics and reports whether the client provably signed correctly.
+ * Never throws: diagnostics must not change a test's outcome on their own. */
+const diagnoseSignatureMismatch = async (
   response: Response,
-  request: { method: string; url: string; headers: Record<string, string>; secretAccessKey: string },
-): Promise<void> => {
+  request: SignedRequestRecord,
+): Promise<{ clientSignedCorrectly: boolean }> => {
   try {
     if (response.status !== 403) {
-      return;
+      return { clientSignedCorrectly: false };
     }
-    const body = await response.clone().text();
+    const body = errorMessageText(await response.clone().text());
     if (!body.includes("signature we calculated")) {
-      return;
+      return { clientSignedCorrectly: false };
     }
 
     const serverStringToSignHash = /String-to-Sign should have been\s+'[^']*?([0-9a-f]{64})'/.exec(body)?.[1];
     const local = recomputeSigV4(request);
+    const canonicalRequestsMatch =
+      serverStringToSignHash !== undefined && local?.canonicalRequestHash === serverStringToSignHash;
+    const clientSignatureRecomputesCorrectly = local?.signatureMatchesHeader === true;
     console.log("SigV4 mismatch diagnostics:", {
       method: request.method,
       path: new URL(request.url).pathname,
@@ -127,18 +146,82 @@ const logSignatureMismatch = async (
       apigwId: response.headers.get("x-amz-apigw-id"),
       clientCanonicalRequestHash: local?.canonicalRequestHash,
       serverCanonicalRequestHash: serverStringToSignHash,
-      canonicalRequestsMatch: local?.canonicalRequestHash === serverStringToSignHash,
-      clientSignatureRecomputesCorrectly: local?.signatureMatchesHeader,
+      canonicalRequestsMatch,
+      clientSignatureRecomputesCorrectly,
     });
+    return { clientSignedCorrectly: canonicalRequestsMatch && clientSignatureRecomputesCorrectly };
   } catch (error) {
     console.log("SigV4 mismatch diagnostics failed:", error);
+    return { clientSignedCorrectly: false };
   }
 };
 
-/**
- * Assumes an IAM role and returns temporary credentials.
- * Used for testing with different IAM identities.
- */
+/** x-amz-date has 1s resolution; the retry must get a new one. */
+export const SIGNATURE_RETRY_DELAY_MS = 1100;
+
+const signAndFetch = async (
+  url: string,
+  credentials: AwsCredentialIdentity,
+  options: RequestInit,
+): Promise<{ response: Response; record: SignedRequestRecord }> => {
+  const urlObj = new URL(url);
+  const signer = new SignatureV4({
+    credentials,
+    region: process.env.AWS_REGION ?? "us-east-1",
+    service: "execute-api",
+    sha256: Sha256,
+  });
+
+  const request = new HttpRequest({
+    method: (options.method ?? "GET").toUpperCase(),
+    hostname: urlObj.hostname,
+    path: urlObj.pathname,
+    query: Object.fromEntries(urlObj.searchParams),
+    headers: {
+      host: urlObj.hostname,
+      ...(options.headers as Record<string, string>),
+    },
+    body: options.body as string | undefined,
+  });
+
+  const signed = await signer.sign(request);
+  const response = await fetch(url, { ...options, headers: signed.headers });
+  return {
+    response,
+    record: {
+      method: request.method,
+      url,
+      headers: signed.headers as Record<string, string>,
+      secretAccessKey: credentials.secretAccessKey,
+    },
+  };
+};
+
+/** Retries once only for a provably correct signature, so a real signing bug still fails. */
+const fetchSignedWithRetry = async (
+  url: string,
+  credentials: AwsCredentialIdentity,
+  options: RequestInit,
+): Promise<Response> => {
+  const first = await signAndFetch(url, credentials, options);
+  const { clientSignedCorrectly } = await diagnoseSignatureMismatch(first.response, first.record);
+  if (!clientSignedCorrectly) {
+    return first.response;
+  }
+
+  console.log("Gateway rejected a correctly signed request; retrying once with a fresh signature:", {
+    requestId: first.response.headers.get("x-amzn-requestid"),
+    apigwId: first.response.headers.get("x-amz-apigw-id"),
+  });
+  await first.response.body?.cancel();
+  await new Promise((resolve) => setTimeout(resolve, SIGNATURE_RETRY_DELAY_MS));
+
+  const retry = await signAndFetch(url, credentials, options);
+  await diagnoseSignatureMismatch(retry.response, retry.record);
+  return retry.response;
+};
+
+/** Assumes an IAM role and returns its temporary credentials. */
 export const assumeRole = async (
   roleArn: string,
   sessionName: string = "test-session",
@@ -169,57 +252,14 @@ export const assumeRole = async (
   };
 };
 
-/**
- * Signs an HTTP request using specific credentials and calls fetch.
- * Useful for testing with assumed role credentials.
- */
+/** signedFetch with explicit credentials, e.g. an assumed role. */
 export const signedFetchWithCredentials = async (
   url: string,
   credentials: AwsCredentialIdentity,
   options: RequestInit = {},
-): Promise<Response> => {
-  const urlObj = new URL(url);
-  const region = process.env.AWS_REGION ?? "us-east-1";
+): Promise<Response> => fetchSignedWithRetry(url, credentials, options);
 
-  const signer = new SignatureV4({
-    credentials,
-    region,
-    service: "execute-api",
-    sha256: Sha256,
-  });
-
-  const body = options.body as string | undefined;
-  const request = new HttpRequest({
-    method: (options.method ?? "GET").toUpperCase(),
-    hostname: urlObj.hostname,
-    path: urlObj.pathname,
-    query: Object.fromEntries(urlObj.searchParams),
-    headers: {
-      host: urlObj.hostname,
-      ...(options.headers as Record<string, string>),
-    },
-    body,
-  });
-
-  const signed = await signer.sign(request);
-
-  const result = await fetch(url, {
-    ...options,
-    headers: signed.headers,
-  });
-  await logSignatureMismatch(result, {
-    method: request.method,
-    url,
-    headers: signed.headers as Record<string, string>,
-    secretAccessKey: credentials.secretAccessKey,
-  });
-  return result;
-};
-
-/**
- * Signs an HTTP request and returns the signed headers (without making the request).
- * Useful for testing tampered signatures.
- */
+/** Returns signed headers without sending, for tampered-signature tests. */
 export const signRequest = async (
   url: string,
   options: RequestInit = {},
@@ -251,84 +291,21 @@ export const signRequest = async (
   return signed.headers as Record<string, string>;
 };
 
-/**
- * Signs an HTTP request with AWS Signature Version 4 and calls fetch.
- *
- * Reads credentials directly from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
- * AWS_SESSION_TOKEN environment variables. Throws a clear error if the required
- * vars are missing, rather than failing silently during signing.
- *
- * The service is hard-coded to "execute-api" (API Gateway). Region defaults to
- * AWS_REGION env var, falling back to "us-east-1".
- *
- * @param url     - Fully-qualified URL to request
- * @param options - Standard RequestInit options (method, headers, body)
- * @returns       - The same Response you would get from plain fetch()
- */
+/** SigV4-signs (execute-api, AWS_REGION or us-east-1) with env credentials and calls fetch. */
 export const signedFetch = async (
   url: string,
   options: RequestInit = {},
-): Promise<Response> => {
-  const urlObj = new URL(url);
-  const region = process.env.AWS_REGION ?? "us-east-1";
-  const credentials = credentialsFromEnv();
+): Promise<Response> => fetchSignedWithRetry(url, credentialsFromEnv(), options);
 
-  const signer = new SignatureV4({
-    credentials,
-    region,
-    service: "execute-api",
-    sha256: Sha256,
-  });
-
-  // Build a @smithy HttpRequest — this is what SignatureV4.sign() expects.
-  const body = options.body as string | undefined;
-  const request = new HttpRequest({
-    method: (options.method ?? "GET").toUpperCase(),
-    hostname: urlObj.hostname,
-    path: urlObj.pathname,
-    query: Object.fromEntries(urlObj.searchParams),
-    headers: {
-      // "host" header is required for SigV4 signing.
-      host: urlObj.hostname,
-      ...(options.headers as Record<string, string>),
-    },
-    body,
-  });
-
-  const signed = await signer.sign(request);
-
-  // signed.headers now contains Authorization, x-amz-date, and x-amz-security-token (if STS).
-  const result = await fetch(url, {
-    ...options,
-    headers: signed.headers,
-  });
-  await logSignatureMismatch(result, {
-    method: request.method,
-    url,
-    headers: signed.headers as Record<string, string>,
-    secretAccessKey: credentials.secretAccessKey,
-  });
-  return result;
-};
-
-/**
- * Lane gating shared by the integration suites that require a deployed API
- * Gateway (sigv4Smoke, deployHealthSmoke, validateClient). These run in their own
- * npm scripts rather than the generic `test:integration*` folder run, so each one
- * needs the same credential/BASE_URL guards — keeping them here stops the skip
- * heuristic drifting between lanes.
- */
+/** Guards shared by the deployed-API lanes, so their skip rules can't drift apart. */
 
 /** Whether the environment carries credentials that can sign a request. */
 export const hasSigningCredentials = (): boolean =>
   Boolean(process.env.AWS_ACCESS_KEY_ID) &&
   Boolean(process.env.AWS_SECRET_ACCESS_KEY);
 
-/**
- * True when running locally against a CI-only fixture. DEV_AWS_DEPLOYER_ROLE_ARN
- * is set in a developer's shell but not on the runner, so its presence means the
- * caller is not the deployer role the test needs.
- */
+/** DEV_AWS_DEPLOYER_ROLE_ARN is set locally but not on the runner, so its presence
+ * means the caller isn't the CI deployer role the test needs. */
 export const skipCiOnlyTest = (reason: string): boolean => {
   if (!process.env.DEV_AWS_DEPLOYER_ROLE_ARN) {
     return false;
@@ -347,10 +324,7 @@ export const mustGetBaseUrl = (): string => {
   return url;
 };
 
-/**
- * Reads a response body as JSON, falling back to raw text. API Gateway's own
- * errors are JSON, but a non-JSON body is possible, so callers must handle both.
- */
+/** JSON when possible, else raw text: callers must handle both. */
 export const parseJsonOrText = async <T = unknown>(
   result: Response,
 ): Promise<T | string> => {
