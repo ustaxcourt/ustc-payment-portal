@@ -506,7 +506,6 @@ export default class TransactionModel extends Model {
     // is also implicitly the obligation's first-attempt timestamp).
     return TransactionModel.query()
       .where({ transactionReferenceId })
-      .orWhere({ agencyTrackingId: transactionReferenceId })
       .orderBy("createdAt", "asc");
   }
 

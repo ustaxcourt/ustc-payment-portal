@@ -18,7 +18,6 @@ const CHAINABLE_METHODS = [
   "join",
   "select",
   "where",
-  "orWhere",
   "andWhere",
   "andWhereILike",
   "whereRaw",
