@@ -15,7 +15,7 @@ on:
         default: ""
         type: string
       repeat_count:
-        description: "Times to run the suite (1-100). Each run is a fresh Jest process; all runs execute and failures are tallied"
+        description: "Times to run the suite (1-500). Each run is a fresh Jest process; all runs execute and failures are tallied"
         required: false
         default: "1"
         type: string
@@ -39,7 +39,7 @@ env:
 jobs:
   sigv4_smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -67,8 +67,8 @@ jobs:
           REPEAT_COUNT: ${{ inputs.repeat_count }}
         run: |
           echo "Running SigV4 smoke test against: $BASE_URL"
-          if ! [[ "$REPEAT_COUNT" =~ ^[0-9]+$ ]] || [ "$REPEAT_COUNT" -lt 1 ] || [ "$REPEAT_COUNT" -gt 100 ]; then
-            echo "::error::repeat_count must be an integer from 1 to 100 (got '$REPEAT_COUNT')"
+          if ! [[ "$REPEAT_COUNT" =~ ^[0-9]+$ ]] || [ "$REPEAT_COUNT" -lt 1 ] || [ "$REPEAT_COUNT" -gt 500 ]; then
+            echo "::error::repeat_count must be an integer from 1 to 500(got '$REPEAT_COUNT')"
             exit 1
           fi
 
