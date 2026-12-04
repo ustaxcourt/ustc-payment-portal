@@ -14,15 +14,12 @@ import { FailedTransactionError } from "@errors/failedTransaction";
 export type RawSoapRequest =
   | RawStartOnlineCollectionRequest
   | RawCompleteOnlineCollectionRequest
-  | RawGetDetailsRequest
-  | { tcsAppId: string };
+  | RawGetDetailsRequest;
 
 export type RequestParams =
   | CompleteOnlineCollectionWithDetailsRequestParams
   | StartOnlineCollectionRequestParams
-  | GetRequestRequestParams
-  | { tcs_app_id: string; agency_tracking_id: string }
-  | { tcs_app_id: string; paygov_tracking_id: string };
+  | GetRequestRequestParams;
 
 export type RequestType =
   | "getDetails"
@@ -70,7 +67,7 @@ export class SoapRequest {
   async makeRequest(
     appContext: AppContext,
     params: RequestParams,
-    requestType: RequestType,
+    requestType: RequestType
   ) {
     const xmlBody = this.buildXml(params, requestType);
 
@@ -112,3 +109,4 @@ type ProcessorFault =
       };
     }
   | undefined;
+
