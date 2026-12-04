@@ -68,7 +68,7 @@ jobs:
         run: |
           echo "Running SigV4 smoke test against: $BASE_URL"
           if ! [[ "$REPEAT_COUNT" =~ ^[0-9]+$ ]] || [ "$REPEAT_COUNT" -lt 1 ] || [ "$REPEAT_COUNT" -gt 500 ]; then
-            echo "::error::repeat_count must be an integer from 1 to 500(got '$REPEAT_COUNT')"
+            echo "::error::repeat_count must be an integer from 1 to 500 (got '$REPEAT_COUNT')"
             exit 1
           fi
 
