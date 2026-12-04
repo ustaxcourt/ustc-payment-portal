@@ -11,7 +11,8 @@ import {
   skipCiOnlyTest,
 } from "./sigv4Helper";
 
-jest.setTimeout(20000); // end-to-end calls can exceed Jest's 5s default
+// Must exceed the full retry window (5 x 5s) plus request time, or Jest kills a test mid-retry.
+jest.setTimeout(120000);
 
 // agent: false keeps the tampered request off the shared fetch keep-alive pool.
 const postOnFreshConnection = (

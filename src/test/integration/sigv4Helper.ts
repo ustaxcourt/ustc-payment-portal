@@ -143,8 +143,11 @@ const diagnoseSignatureMismatch = async (
   }
 };
 
-/** x-amz-date has 1s resolution; the retry must get a new one. */
-export const SIGNATURE_RETRY_DELAY_MS = 1100;
+/** Observed rejections come in bursts of up to ~20s, and a 1.1s retry landed inside the
+ * burst twice out of three. The window (RETRIES x DELAY) must outlast a burst; the
+ * delay also guarantees a new x-amz-date (1s resolution) on each attempt. */
+export const SIGNATURE_RETRY_DELAY_MS = 10000;
+export const SIGNATURE_MAX_RETRIES = 5;
 
 const signAndFetch = async (
   url: string,
@@ -184,28 +187,34 @@ const signAndFetch = async (
   };
 };
 
-/** Retries once only for a provably correct signature, so a real signing bug still fails. */
+/** Retries only a provably correct signature, so a real signing bug still fails on the first attempt. */
 const fetchSignedWithRetry = async (
   url: string,
   credentials: AwsCredentialIdentity,
   options: RequestInit,
 ): Promise<Response> => {
-  const first = await signAndFetch(url, credentials, options);
-  const { clientSignedCorrectly } = await diagnoseSignatureMismatch(first.response, first.record);
-  if (!clientSignedCorrectly) {
-    return first.response;
+  let attempt = await signAndFetch(url, credentials, options);
+
+  for (let retry = 1; retry <= SIGNATURE_MAX_RETRIES; retry++) {
+    const { clientSignedCorrectly } = await diagnoseSignatureMismatch(attempt.response, attempt.record);
+    if (!clientSignedCorrectly) {
+      return attempt.response;
+    }
+
+    console.log(
+      `Gateway rejected a correctly signed request; retry ${retry} of ${SIGNATURE_MAX_RETRIES} with a fresh signature:`,
+      {
+        requestId: attempt.response.headers.get("x-amzn-requestid"),
+        apigwId: attempt.response.headers.get("x-amz-apigw-id"),
+      },
+    );
+    await attempt.response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, SIGNATURE_RETRY_DELAY_MS));
+    attempt = await signAndFetch(url, credentials, options);
   }
 
-  console.log("Gateway rejected a correctly signed request; retrying once with a fresh signature:", {
-    requestId: first.response.headers.get("x-amzn-requestid"),
-    apigwId: first.response.headers.get("x-amz-apigw-id"),
-  });
-  await first.response.body?.cancel();
-  await new Promise((resolve) => setTimeout(resolve, SIGNATURE_RETRY_DELAY_MS));
-
-  const retry = await signAndFetch(url, credentials, options);
-  await diagnoseSignatureMismatch(retry.response, retry.record);
-  return retry.response;
+  await diagnoseSignatureMismatch(attempt.response, attempt.record);
+  return attempt.response;
 };
 
 /** Assumes an IAM role and returns its temporary credentials. */
