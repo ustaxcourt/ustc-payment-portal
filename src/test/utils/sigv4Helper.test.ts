@@ -3,7 +3,7 @@ import {
   redactSigV4Secrets,
   signedFetchWithCredentials,
   signRequest,
-} from "./sigv4Helper";
+} from "../integration/sigv4Helper";
 
 const FAKE_CREDENTIALS = {
   accessKeyId: "AKIDFAKEFORTESTS0000",
