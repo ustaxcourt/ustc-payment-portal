@@ -151,6 +151,9 @@
     "test-exclude": "^8.0.0",
     "matcher-collection": {
       "minimatch": "^10.2.2"
+    },
+    "engine.io-client": {
+      "ws": "^8.23.1"
     }
   }
 }

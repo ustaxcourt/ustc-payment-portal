@@ -301,6 +301,28 @@ Be cautious about doing overrides — reserve them for cases where the dependenc
   Full unit suite green (1092/1092 across 91 suites), coverage 96.55% statements
   / 90.5% branches.
 
+### GHSA-37g9-w4hg-h9qr — ws (>=8.0.0 <8.23.0) (high) — resolved via override (2026-12-04)
+
+**From: artillery → socket.io-client → engine.io-client**
+
+- **Override:** `engine.io-client` → `ws@^8.23.1`.
+- **Why an override is needed:** `engine.io-client@6.6.8`, still the `latest`
+  release, declares `ws@~8.21.0`, which only admits patch releases, so the tree
+  cannot reach the fixed `8.23.x` until upstream widens the range. The root
+  `ws@7.5.14` (from `artillery` directly) is outside the advisory's range and is
+  left alone. Dev-only: `artillery` is used solely by the performance scripts.
+- **Revisit:** drop the override once a published `engine.io-client` declares a
+  `ws` range that includes `>=8.23.0`.
+- **Verified (2026-12-04):** a clean `npm ci` resolves
+  `engine.io-client/node_modules/ws@8.23.1`; `engine.io-client` and
+  `socket.io-client` load, and `artillery --version` runs. `scripts/security-audit.sh`
+  passes.
+
+The same audit failure also flagged GHSA-ghv9-86vm-4v8m (critical) and
+GHSA-m6qr-m48x-3xhh (high) in `cross-spawn@7.0.6` (dev-only, via `artillery`
+and `execa`). Both parents declare `^7.0.x`, so these were fixed with a
+lockfile-only bump to `cross-spawn@7.1.2`; no override is needed.
+
 ### Removed: GHSA-g7r4-m6w7-qqqr — esbuild `tsup` override (2026-10-23)
 
 - **Removed because:** `tsup@9.0.0` declares `esbuild@^0.28.2`. Without the
