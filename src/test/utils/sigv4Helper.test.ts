@@ -1,6 +1,8 @@
 import {
   recomputeSigV4,
   redactSigV4Secrets,
+  SIGNATURE_MAX_RETRIES,
+  SIGNATURE_RETRY_DELAY_MS,
   signedFetchWithCredentials,
   signRequest,
 } from "../integration/sigv4Helper";
@@ -128,6 +130,15 @@ describe("sigv4Helper", () => {
   });
 
   describe("signedFetchWithCredentials retry", () => {
+    // The real delay is 10s per retry; fake timers keep the unit suite fast.
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
     it("does not retry a successful request", async () => {
       fetchMock.mockResolvedValueOnce(new Response("ok", { status: 200 }));
 
@@ -137,12 +148,17 @@ describe("sigv4Helper", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it("retries once with a fresh signature when the gateway rejects a correct signature", async () => {
+    it("waits the full retry delay, then retries with a fresh signature when the gateway rejects a correct signature", async () => {
       fetchMock
         .mockImplementationOnce(rejectCorrectSignature)
         .mockResolvedValueOnce(new Response("ok", { status: 200 }));
 
-      const result = await signedFetchWithCredentials(URL_UNDER_TEST, FAKE_CREDENTIALS);
+      const pending = signedFetchWithCredentials(URL_UNDER_TEST, FAKE_CREDENTIALS);
+      await jest.advanceTimersByTimeAsync(SIGNATURE_RETRY_DELAY_MS - 1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(1);
+      const result = await pending;
 
       expect(result.status).toBe(200);
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -150,13 +166,30 @@ describe("sigv4Helper", () => {
       expect(retryInit.headers["x-amz-date"]).not.toBe(firstInit.headers["x-amz-date"]);
     });
 
-    it("returns the second 403 when the gateway rejects the retry too", async () => {
+    it("keeps retrying through a burst and returns the first success", async () => {
+      fetchMock
+        .mockImplementationOnce(rejectCorrectSignature)
+        .mockImplementationOnce(rejectCorrectSignature)
+        .mockImplementationOnce(rejectCorrectSignature)
+        .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+
+      const pending = signedFetchWithCredentials(URL_UNDER_TEST, FAKE_CREDENTIALS);
+      await jest.advanceTimersByTimeAsync(SIGNATURE_RETRY_DELAY_MS * 3);
+      const result = await pending;
+
+      expect(result.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
+    it("returns the last 403 after exhausting every retry", async () => {
       fetchMock.mockImplementation(rejectCorrectSignature);
 
-      const result = await signedFetchWithCredentials(URL_UNDER_TEST, FAKE_CREDENTIALS);
+      const pending = signedFetchWithCredentials(URL_UNDER_TEST, FAKE_CREDENTIALS);
+      await jest.advanceTimersByTimeAsync(SIGNATURE_RETRY_DELAY_MS * SIGNATURE_MAX_RETRIES);
+      const result = await pending;
 
       expect(result.status).toBe(403);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(SIGNATURE_MAX_RETRIES + 1);
     });
 
     it("does not retry when the server's canonical request differs from the client's", async () => {
