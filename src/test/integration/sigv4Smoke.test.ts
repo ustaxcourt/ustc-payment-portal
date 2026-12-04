@@ -3,6 +3,8 @@ import {
   assumeRole,
   hasSigningCredentials,
   mustGetBaseUrl,
+  parseJsonOrText,
+  redactSigV4Secrets,
   signedFetch,
   signedFetchWithCredentials,
   signRequest,
@@ -11,18 +13,7 @@ import {
 
 jest.setTimeout(20000); // end-to-end calls can exceed Jest's 5s default
 
-const parseJsonOrText = async (result: Response): Promise<any> => {
-  const raw = await result.text();
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return raw;
-  }
-};
-
-// Sent on its own connection (agent: false => Connection: close). After a signature-mismatch
-// rejection on the shared fetch pool, CI saw the next valid signed GET /test fail intermittently
-// (cause inferred from experiments, not confirmed).
+// agent: false keeps the tampered request off the shared fetch keep-alive pool.
 const postOnFreshConnection = (
   url: string,
   requestHeaders: Record<string, string>,
@@ -92,8 +83,8 @@ describeWithCreds("SigV4 enforcement on protected endpoints", () => {
       body,
     });
 
-    const data = await parseJsonOrText(result);
-    console.log("Signed request response:", result.status, data);
+    const data = await parseJsonOrText<{ message: string }>(result);
+    console.log("Signed request response:", result.status, redactSigV4Secrets(data));
 
     // A 403 means API Gateway rejected the SigV4 signature.
     // Any other status (200, 400) proves auth passed and Lambda was invoked.
@@ -110,13 +101,13 @@ describeWithCreds("SigV4 enforcement on protected endpoints", () => {
       body,
     });
 
-    const data = await parseJsonOrText(result);
-    console.log("Unsigned request response:", result.status, data);
+    const data = await parseJsonOrText<{ message: string }>(result);
+    console.log("Unsigned request response:", result.status, redactSigV4Secrets(data));
 
     expect(result.status).toBe(403);
     if (typeof data === "object" && data !== null) {
       expect(data).toHaveProperty("message");
-      expect((data as { message: string }).message).toMatch(/Missing Authentication Token|Forbidden/i);
+      expect(data.message).toMatch(/Missing Authentication Token|Forbidden/i);
     }
   });
 
@@ -134,8 +125,8 @@ describeWithCreds("Unsigned auth rejection", () => {
       method: "GET",
     });
 
-    const data = await parseJsonOrText(result);
-    console.log("Unsigned request response:", result.status, data);
+    const data = await parseJsonOrText<{ message: string }>(result);
+    console.log("Unsigned request response:", result.status, redactSigV4Secrets(data));
 
     expect(result.status).toBe(403);
     if (typeof data === "object" && data !== null) {
@@ -148,8 +139,8 @@ describeWithCreds("Unsigned auth rejection", () => {
       method: "POST",
     });
 
-    const data = await parseJsonOrText(result);
-    console.log("Unsigned request response:", result.status, data);
+    const data = await parseJsonOrText<{ message: string }>(result);
+    console.log("Unsigned request response:", result.status, redactSigV4Secrets(data));
 
     expect(result.status).toBe(403);
     if (typeof data === "object" && data !== null) {
@@ -206,7 +197,7 @@ describeWithCreds("SigV4 helper behavior and credential handling", () => {
           requestId: result.headers.get("x-amzn-requestid"),
           apigwId: result.headers.get("x-amz-apigw-id"),
         },
-        await parseJsonOrText(result),
+        redactSigV4Secrets(await parseJsonOrText(result)),
       );
     }
     expect(result.status).toBe(200);
@@ -301,19 +292,18 @@ describeLambdaAuth("Lambda-level authorization", () => {
       }
     );
 
-    const data = await parseJsonOrText(result);
-    console.log("Unregistered client response:", result.status, data);
+    const data = await parseJsonOrText<{ message: string }>(result);
+    console.log("Unregistered client response:", result.status, redactSigV4Secrets(data));
 
     expect(result.status).toBe(403);
     if (typeof data === "object" && data !== null) {
       expect(data).toHaveProperty("message");
-      expect((data as { message: string }).message).toContain("Client not registered");
+      expect(data.message).toContain("Client not registered");
     }
   });
 });
 
-// Keep this last: when it ran before the signed GET /test call, that call failed
-// intermittently in CI with a signature-mismatch 403. Order matters; cause not confirmed.
+// Runs last so a rejected signature never precedes a valid signed request.
 describeWithCreds("Tampered signature", () => {
   let apiBaseUrl: string;
 
@@ -339,13 +329,13 @@ describeWithCreds("Tampered signature", () => {
       body,
     );
 
-    const data = await parseJsonOrText(result);
-    console.log("Tampered signature response:", result.status, data);
+    const data = await parseJsonOrText<{ message: string }>(result);
+    console.log("Tampered signature response:", result.status, redactSigV4Secrets(data));
 
     expect(result.status).toBe(403);
     if (typeof data === "object" && data !== null) {
       expect(data).toHaveProperty("message");
-      expect((data as { message: string }).message).toMatch(/signature|Forbidden/i);
+      expect(data.message).toMatch(/signature|Forbidden/i);
     }
   });
 });
