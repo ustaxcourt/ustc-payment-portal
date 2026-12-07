@@ -9,6 +9,7 @@ Accepted
 2026-12-03
 
 ## Related Work
+
 PAY-421 - updateToFailed should check if the transaction has already been processed
 PAY-512 - Verify if Pay.gov accepts agency_tracking_id in a GetDetails request
 
@@ -41,10 +42,13 @@ If not, the transaction cannot be reconciled through GetDetails without the prev
 This spike was performed to determine which of these conditions is true.
 
 ## Environment
+
 Component	EnvironmentPayment Portal	Staging
 Pay.gov	QA
 API Tested	GetDetails
+
 ## Investigation
+
 ### Approach
 
 A temporary operator-only Lambda was deployed in staging.
@@ -59,8 +63,11 @@ Two requests were executed against the same transaction:
 The second request served as a control to verify that the transaction existed and that the identifiers corresponded to the same Pay.gov transaction.
 
 ### Test Data
-Field	Valueagency_tracking_id	c2acfe8a52d041248b955
-paygov_tracking_id 3FR6THVJ
+
+| Field	| Value |
+| --- | --- |
+| agency_tracking_id	| c2acfe8a52d041248b955 |
+| paygov_tracking_id	| 3FR6THVJ |
 
 ### Test 1: agency_tracking_id
 
