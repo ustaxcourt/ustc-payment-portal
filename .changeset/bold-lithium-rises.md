@@ -1,5 +1,5 @@
 ---
-"@ustaxcourt/payment-portal": major
+"@ustaxcourt/payment-portal": minor
 ---
 
 Move to Node.js 26 LTS.
