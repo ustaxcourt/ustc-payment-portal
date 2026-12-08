@@ -27,7 +27,7 @@ jobs:
             knexfile.ts
             src/db/knexConfig.ts
             # package.json defines migrate:*/seed:run; tsconfig.json supplies the
-            # `paths` that tsconfig-paths/register resolves for the seeds' @errors/*
+            # `paths` that tsx resolves for the seeds' @errors/*
             # imports; .nvmrc pins the Node the knex CLI runs under.
             package.json
             package-lock.json

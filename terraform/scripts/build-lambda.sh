@@ -25,7 +25,7 @@ fi
 echo "Bundling Lambda functions with esbuild..."
 
 # Must match the Lambda runtime default in terraform/modules/lambda/variables.tf.
-NODE_TARGET=node24
+NODE_TARGET=node26
 
 # Knex optional dialect modules — not used at runtime (pg is used); must be excluded
 # from all bundles that transitively import knex (lambdaHandler.ts → knex.ts → knex).

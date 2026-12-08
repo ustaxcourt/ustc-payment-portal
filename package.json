@@ -7,7 +7,7 @@
     "payment-portal": "bin/ustc-payment-portal.js"
   },
   "engines": {
-    "node": ">=24.22.3 <25.0.0"
+    "node": ">=26.14.0 <27.0.0"
   },
   "scripts": {
     "clean": "rimraf dist/*",
@@ -33,16 +33,16 @@
     "test:db:setup": "node -r dotenv/config ./scripts/ensure-test-db.js && NODE_ENV=test APP_ENV=test npm run knex -- migrate:latest && NODE_ENV=test APP_ENV=test npm run knex -- seed:run",
     "test:types": "tsc --project tsconfig.test-types.json",
     "ci:publish": "npm run build && changeset publish",
-    "generate:openapi": "ts-node -r tsconfig-paths/register src/openapi/generate.ts",
-    "print:fee-keys": "ts-node -r tsconfig-paths/register src/config/printFeeKeys.ts",
-    "check:migration-safety": "ts-node src/migrationSafety/checkMigrationSafety.ts",
+    "generate:openapi": "tsx src/openapi/generate.ts",
+    "print:fee-keys": "tsx src/config/printFeeKeys.ts",
+    "check:migration-safety": "tsx src/migrationSafety/checkMigrationSafety.ts",
     "start:dev-server": "node scripts/start-dev-server-runtime.js",
     "start:all": "node -r dotenv/config scripts/start-local-stack.js",
     "start:server:autokill": "AUTO_KILL_PORTS=true node -r dotenv/config scripts/start-local-stack.js",
     "start:portal": "START_PAY_GOV=false node -r dotenv/config scripts/start-local-stack.js",
     "start:pay-gov-test-server": "node scripts/start-pay-gov-test-server.js",
     "check:local-flow": "node -r dotenv/config scripts/check-local-flow.js",
-    "knex": "node -r tsconfig-paths/register -r ts-node/register -r dotenv/config ./node_modules/knex/bin/cli.js",
+    "knex": "node --import tsx -r dotenv/config ./node_modules/knex/bin/cli.js",
     "migrate:make": "npm run knex -- migrate:make",
     "migrate:unlock": "npm run knex -- migrate:unlock",
     "migrate:latest": "npm run knex -- migrate:latest",
@@ -76,8 +76,7 @@
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
     "@types/js-yaml": "^4.0.9",
-    "@types/node": "^24.19.2",
-    "@types/node-fetch": "^2.6.13",
+    "@types/node": "^26.6.11",
     "@types/swagger-ui-express": "^4.1.8",
     "artillery": "^2.0.34",
     "esbuild": "^0.28.2",
@@ -85,11 +84,8 @@
     "js-yaml": "^5.5.0",
     "rimraf": "^6.1.4",
     "ts-jest": "^29.4.15",
-    "ts-node": "^10.9.2",
-    "tsconfig-paths": "^4.2.0",
     "tsup": "^9.0.0",
-    "typescript": "^6.0.3",
-    "uuid": "^14.0.3"
+    "typescript": "^6.0.3"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",

@@ -30,31 +30,47 @@ enough context that the next person doesn't have to re-derive the decision.
 
 - **Current:** `^6.0.3`. **Available latest:** `7.0.2`.
 - **Reason:** TypeScript 7 is a major release. Our toolchain still targets the
-  6.x line — `ts-jest@^29.4.15`, `tsup@^9.0.0`, `ts-node@^10.9.2`, and
+  6.x line — `ts-jest@^29.4.15`, `tsup@^9.0.0`, and
   `@biomejs/biome@^2.6.7` — and none are confirmed compatible with the TS7
   compiler/API. A blind bump risks breaking type-check, the Jest transform, and
   the build in one step, with a blast radius across the whole package.
+  (`ts-node` was removed in PAY-513; `tsx` transpiles with esbuild and does not
+  use the TypeScript compiler API.)
 - **Plan:** Cut a dedicated follow-up ticket to validate the toolchain against
-  TS7 (upgrade `ts-jest`/`tsup`/`ts-node` first, then the compiler), and flag
+  TS7 (upgrade `ts-jest`/`tsup` first, then the compiler), and flag
   the PO. Not appropriate to bundle into recurring dependency maintenance.
 - **Ticket:** not cut yet as of 2026-11-10; the PO was asked for one in PAY-507.
 
-### @types/node@^24.19.2 → ^26.6.6 — deferred (2026-07-20, re-confirmed 2026-11-10)
+### Node.js 24.22.3 → 26.14.0 LTS; `engines.node` floor raised to 26.14.0 (2026-12-08, PAY-513)
 
-- **Current:** `@types/node@^24.19.2`. **Available latest:** `^26.6.6`.
-- **Reason:** `@types/node` must track the runtime, not lead it. `engines.node`
-  is `>=24.22.3 <25.0.0` and `.nvmrc` pins `24.22.3`, so the ambient Node types
-  are intentionally held on the 24 line. A proposed upgrade to
-  `@types/node@^26.1.1` was reverted because it would expose Node 26 APIs in
-  TypeScript that are not available in the supported Node 24 runtime. This could
-  allow code to compile successfully while failing at runtime and may mask
-  compatibility issues. The Node type definitions must remain aligned with the
-  project's supported Node version.
-- **Plan:** Revisit only when the Node runtime itself moves off 24 (new
-  `engines`/`.nvmrc` floor); bump `@types/node` to match in the same change.
-- **Mismatch resolved (2026-10-23):** the Lambdas moved from `nodejs22.x` to
-  `nodejs24.x` and esbuild now targets `node24`, so the Node 24 types match
-  production.
+- **What moved together:** `.nvmrc` `26.14.0`, `engines.node`
+  `>=26.14.0 <27.0.0`, `@types/node` `^26.6.11`, Lambda runtime `nodejs26.x`
+  (GA November 2026), esbuild `--target=node26`, and the `db-init` Docker image
+  `node:26`. Runtime, types, bundle target and CI stay on one line.
+- **Floor raised, not widened:** DAWSON installs with `engine-strict=true`, so
+  this release fails its install until DAWSON is on Node 26.14.0 or later. The
+  changeset is marked major for that reason.
+- **Breaking changes reviewed (26.0.0):** removed `_stream_*` modules,
+  `http.Server.prototype.writeHeader()` and `--experimental-transform-types`;
+  runtime-deprecated `module.register()` and crypto DEP0203/DEP0204; undici 8
+  behind global `fetch`; new `NODE_MODULE_VERSION` 147. None are used in `src/`.
+  Pay.gov mTLS goes through `node-fetch` with `https.Agent`, not undici. The only
+  native addon is `unix-dgram` (artillery → hot-shots, perf tests only), which
+  `npm ci` rebuilds.
+- **Dependencies removed in the same change:** `ts-node` and `tsconfig-paths`
+  (`tsx`, already a runtime dependency, reads tsconfig `paths` itself), `uuid`
+  (unused; code uses `crypto.randomUUID()`), and `@types/node-fetch` (v2 types;
+  `node-fetch` 3 ships its own). Node's built-in type stripping was not adopted
+  in place of `tsx` because it ignores tsconfig `paths`, which `src/` and the
+  seeds rely on.
+- **Source:** [Node.js v26.0.0 release notes](https://nodejs.org/en/blog/release/v26.0.0),
+  [AWS Lambda adds Node.js 26](https://aws.amazon.com/about-aws/whats-new/2026/11/aws-lambda-nodejs-26/).
+
+### Removed: @types/node@^24 deferral — upgraded to `^26.6.11` (2026-12-08, PAY-513)
+
+- **Removed because:** the deferral's condition was met. `@types/node` was held
+  on 24 so types could not lead the runtime; PAY-513 moved `engines`, `.nvmrc`
+  and the Lambda runtime to Node 26 in the same change.
 
 ### Node.js 24.22.1 → 24.22.3 in `.nvmrc`; `engines.node` floor held at 24.22.3 (2026-11-24, PAY-508)
 
@@ -395,6 +411,11 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
 - **Not yet verified (2026-11-10):** no runtime reading was taken this pass. The
   PO was asked for a ticket to check the version after the next deploy and to
   evaluate pinning the runtime, matching the test server's follow-up.
+- **Superseded by the Node 26 move (2026-12-08, PAY-513):** the Lambdas move to
+  `nodejs26.x`. After the PAY-513 deploy, read `process.version` from a
+  deployed function and confirm it is at or past the 26.x release that carries
+  the CVE-2026-111497 fix (see the October 2026 Node.js security release notes),
+  then move this entry to "Removed".
 
 ### GHSA-3g3m-2fjr-6pw4 — glob@13.0.7 (moderate) — accepted (2026-11-10)
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env ts-node
+#!/usr/bin/env tsx
 /**
  * Script to generate OpenAPI specification from Zod schemas.
  * Run with: npm run generate:openapi
