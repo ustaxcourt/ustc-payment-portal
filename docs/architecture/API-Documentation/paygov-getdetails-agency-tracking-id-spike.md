@@ -78,9 +78,38 @@ The second request served as a control to verify that the transaction existed an
 Response excerpt:
 
 ```xml
-<paygov_tracking_id>3FR6THVJ</paygov_tracking_id>
-<agency_tracking_id>c2acfe8a52d041248b955</agency_tracking_id>
-<transaction_status>Success</transaction_status>
+<?xml version='1.0' encoding='UTF-8'?>
+<S:Envelope xmlns:S=\"http://schemas.xmlsoap.org/soap/envelope/\">
+  <S:Header>
+    <WorkContext xmlns=\"http://oracle.com/weblogic/soap/workarea/\">rO0ABXdNABZ3ZWJsb2dpYy5hcHAudGNzb25saW5lAAAA1gAAACN3ZWJsb2dpYy53b3JrYXJlYS5TdHJpbmdXb3JrQ29udGV4dAAGdjkuMi4wAAA=</WorkContext>
+  </S:Header>
+  <S:Body>
+    <ns2:getDetailsResponse xmlns:ns2=\"http://fms.treas.gov/services/tcsonline_3_3\">
+      <getDetailsResponse>
+        <transactions>
+          <transaction>
+            <paygov_tracking_id>3FR6TH1A</paygov_tracking_id>
+            <agency_tracking_id>0940ad8364ab4a12aca9b</agency_tracking_id>
+            <transaction_amount>60.00</transaction_amount>
+            <transaction_type>Sale</transaction_type>
+            <transaction_date>2026-12-03T16:00:13</transaction_date>
+            <payment_date>2026-12-03</payment_date>
+            <transaction_status>Success</transaction_status>
+            <payment_type>PLASTIC_CARD</payment_type>
+            <account_holder_name>John Smith</account_holder_name>
+            <billing_address>123 Main St</billing_address>
+            <billing_city>Los Angeles</billing_city>
+            <billing_state>CA</billing_state>
+            <billing_zip>91403</billing_zip>
+            <billing_country>840</billing_country>
+            <payment_frequency>ONE_TIME</payment_frequency>
+            <number_of_installments>1</number_of_installments>
+          </transaction>
+        </transactions>
+      </getDetailsResponse>
+    </ns2:getDetailsResponse>
+  </S:Body>
+</S:Envelope>
 ```
 
 #### Result:
@@ -104,9 +133,38 @@ Pay.gov returned the expected transaction.
 Response excerpt:
 
 ```xml
-<paygov_tracking_id>3FR6THVJ</paygov_tracking_id>
-<agency_tracking_id>c2acfe8a52d041248b955</agency_tracking_id>
-<transaction_status>Success</transaction_status>
+<?xml version='1.0' encoding='UTF-8'?>
+<S:Envelope xmlns:S=\"http://schemas.xmlsoap.org/soap/envelope/\">
+  <S:Header>
+    <WorkContext xmlns=\"http://oracle.com/weblogic/soap/workarea/\">rO0ABXdNABZ3ZWJsb2dpYy5hcHAudGNzb25saW5lAAAA1gAAACN3ZWJsb2dpYy53b3JrYXJlYS5TdHJpbmdXb3JrQ29udGV4dAAGdjkuMi4wAAA=</WorkContext>
+  </S:Header>
+  <S:Body>
+    <ns2:getDetailsResponse xmlns:ns2=\"http://fms.treas.gov/services/tcsonline_3_3\">
+      <getDetailsResponse>
+        <transactions>
+          <transaction>
+            <paygov_tracking_id>3FR6TH1A</paygov_tracking_id>
+            <agency_tracking_id>0940ad8364ab4a12aca9b</agency_tracking_id>
+            <transaction_amount>60.00</transaction_amount>
+            <transaction_type>Sale</transaction_type>
+            <transaction_date>2026-12-03T16:00:13</transaction_date>
+            <payment_date>2026-12-03</payment_date>
+            <transaction_status>Success</transaction_status>
+            <payment_type>PLASTIC_CARD</payment_type>
+            <account_holder_name>John Smith</account_holder_name>
+            <billing_address>123 Main St</billing_address>
+            <billing_city>Los Angeles</billing_city>
+            <billing_state>CA</billing_state>
+            <billing_zip>91403</billing_zip>
+            <billing_country>840</billing_country>
+            <payment_frequency>ONE_TIME</payment_frequency>
+            <number_of_installments>1</number_of_installments>
+          </transaction>
+        </transactions>
+      </getDetailsResponse>
+    </ns2:getDetailsResponse>
+  </S:Body>
+</S:Envelope>
 ```
 
 #### Result:
