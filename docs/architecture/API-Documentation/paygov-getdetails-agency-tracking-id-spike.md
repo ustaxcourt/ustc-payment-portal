@@ -1,8 +1,4 @@
-# 0011 - Verify Pay.gov GetDetails Support for agency_tracking_id
-
-## Status
-
-Accepted
+# Verify Pay.gov GetDetails Support for agency_tracking_id
 
 ## Date
 
@@ -217,7 +213,6 @@ Recommended approach:
 5. Prevent unnecessary retries when Pay.gov reports a completed or pending
    transaction.
 
-Decision
 ## Decision
 
 The Payment Portal may use agency_tracking_id as a fallback identifier when
@@ -226,7 +221,6 @@ calling Pay.gov GetDetails.
 When paygov_tracking_id is unavailable, reconciliation logic should use
 agency_tracking_id to determine the current transaction state.
 
-Conclusion
 ## Conclusion
 
 Testing against the Pay.gov QA environment demonstrated that transaction
@@ -238,6 +232,3 @@ never persisted.
 
 A follow-on implementation should use agency_tracking_id as a fallback
 lookup identifier when recovering stale processing transactions.
-
-
-One thing before updating the ADR: make sure you're basing it on the final successful agency lookup response, not the earlier SOAP 4061 result. If you can paste the actual successful agency-response.json, I can help rewrite the Investigation section so it accurately documents the evidence.
