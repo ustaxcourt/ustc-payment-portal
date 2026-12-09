@@ -389,6 +389,21 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
 - **Revisit:** <condition or date>
 -->
 
+### GHSA-37g9-w4hg-h9qr — cross-spawn@7.1.2 (high) — accepted (2026-12-04)
+
+**From: Artillery** (`artillery` → `execa` → `cross-spawn`)
+
+- **Reason it can't be fixed now:** `npm update` resolves the tree to
+  `cross-spawn@7.1.2`, which clears GHSA-ghv9-86vm-4v8m and
+  GHSA-m6qr-m48x-3xhh. GHSA-37g9-w4hg-h9qr remains reported by `npm audit`,
+  and no newer version is reachable through the dependency ranges declared by
+  upstream packages.
+- **Mitigation:** this chain is dev-only tooling used by Artillery. No
+  `cross-spawn` code ships in Lambda bundles or production runtime
+  dependencies.
+- **Revisit:** when Artillery, Execa, or another upstream dependency can
+  consume a version that resolves the advisory.
+
 ### CVE-2026-111497 / GHSA-9v8h-qqgm-4m35 — Node.js Brotli decoder (critical) — accepted until AWS patches the Lambda runtime (2026-10-23)
 
 **From: the AWS Lambda managed runtime** (`nodejs24.x`, Auto runtime mode)
@@ -416,7 +431,7 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   deployed function and confirm it is 26.12.1 or later (the first 26.x release
   with the CVE-2026-111497 fix), then move this entry to "Removed".
 
-### GHSA-3g3m-2fjr-6pw4 — glob@13.0.7 (moderate) — accepted (2026-11-10)
+### GHSA-qxr8-q827-836c — glob@13.0.7 (moderate) — accepted (2026-11-10)
 
 **From: Jest** (`@jest/reporters`, `jest-config`, `jest-runtime` and
 `test-exclude`, all on `glob@^13.0.6`)
