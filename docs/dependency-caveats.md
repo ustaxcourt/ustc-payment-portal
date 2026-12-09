@@ -167,9 +167,22 @@ enough context that the next person doesn't have to re-derive the decision.
   separate decision.
 - **Revisit on any objection bump:** CI reruns `transactionModel.test.ts`. Also
   run `npm run build:lambda` and check that each bundle loads in Node and
-  starts with `"use strict"`.
+  starts with `"use strict"`. Bundles throw `APP_ENV is not set` at load by
+  design, so load them with `APP_ENV=dev`.
+- **4.4.3 → 4.4.6 reviewed (2026-12-09, PAY-518):** range widened to `~4.4.6`.
+  Diffed the published `lib/`; runtime dependencies are unchanged and no new
+  `import.meta` was added. The changes: `distinct()` with no columns no longer
+  counts as a column select; relation join, graph upsert, and key-clearing
+  fixes; bounded memoize caches for parsed expressions; `handleRejections` so
+  a rejected sibling promise can't crash Node; and `isSafeKey` guards in
+  `modelSet` against prototype-polluting keys. We call none of `distinct()`,
+  relation joins, graphs, or `relationMappings`, so no query of ours changes.
+  Evidence: `transactionModel.test.ts` and `cancelExpiredSweep.test.ts` pass
+  unedited (38 tests), `test:integration:dev` passes (108 passed, 10
+  skipped), and all 9 `build:lambda` bundles start with `"use strict"` and
+  load.
 
-### Terraform provider lockfiles — what is and isn't in scope (2026-09-17, updated 2026-11-13)
+### Terraform provider lockfiles — what is and isn't in scope (2026-09-17, updated 2026-12-09)
 
 - **Current:** the Terraform CLI was taken to `~> 1.17.0` repo-wide on
   2026-10-23 (from `~> 1.16.0` on 2026-09-17), with CI's `terraform_version`
@@ -179,6 +192,15 @@ enough context that the next person doesn't have to re-derive the decision.
   As of 2026-11-13, aws 6.73.0, archive 2.8.1, random 3.9.1 and
   `integrations/github` 6.13.0 are the latest releases; CLI 1.17.2 is within
   `~> 1.17.0`, so CI already picks it up.
+- **2026-12-09 (PAY-518):** all 8 roots refreshed with
+  `terraform init -upgrade -backend=false` (in a throwaway `TF_DATA_DIR`) and
+  `terraform providers lock -platform=linux_amd64 -platform=linux_arm64
+  -platform=darwin_amd64 -platform=darwin_arm64`. aws 6.75.0 everywhere,
+  including `bootstrap/` (was 6.73.0); archive 2.8.1, random 3.9.1 and
+  `integrations/github` 6.13.0 are still the latest. PAY-516 left
+  `foundation/stg-networking` with a single `h1:` hash; it now carries all
+  four platforms. CLI 1.17.3 is the latest release and already within
+  `~> 1.17.0`, so no constraint change.
 - **All 8 tracked roots:** `bootstrap/`, `environments/{dev,stg,prod}/`,
   `environments/foundation/{dev,stg,prod}-networking/` and
   `environments/foundation/github/`. Refresh every one in each pass. On
@@ -363,6 +385,14 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   PAY-502's lockfile already resolved `@azure/msal-node@7.2.0` (now `7.2.1`), but
   the entry and its `ACCEPTED_ADVISORIES` ID weren't removed until this pass.
 
+### Removed: GHSA-gcqx-w48m-w2h4 — deepmerge@4.3.1 (low) — no longer reported (2026-12-09)
+
+- **Was:** accepted on 2026-11-10. Reached via `jest` → `@jest/core` →
+  `jest-config`; `4.3.1` is still the latest release, with no fix.
+- **Why it was dropped:** `npm audit` no longer reports it, even though
+  `deepmerge@4.3.1` is still in the tree. It was never in
+  `ACCEPTED_ADVISORIES` (low is below the gate).
+
 ### Accepted vulnerabilities
 
 <!-- Format:
@@ -373,20 +403,26 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
 - **Revisit:** <condition or date>
 -->
 
-### GHSA-37g9-w4hg-h9qr — cross-spawn@7.1.2 (high) — accepted (2026-12-04)
+### GHSA-37g9-w4hg-h9qr — ws@8.21.3 (high) — accepted (2026-12-04, corrected 2026-12-09)
 
-**From: Artillery** (`artillery` → `execa` → `cross-spawn`)
+**From: Artillery** (`artillery@2.0.34` → `socket.io-client@4.8.4` →
+`engine.io-client@6.6.8` → `ws@8.21.3`)
 
-- **Reason it can't be fixed now:** `npm update` resolves the tree to
-  `cross-spawn@7.1.2`, which clears GHSA-ghv9-86vm-4v8m and
-  GHSA-m6qr-m48x-3xhh. GHSA-37g9-w4hg-h9qr remains reported by `npm audit`,
-  and no newer version is reachable through the dependency ranges declared by
-  upstream packages.
-- **Mitigation:** this chain is dev-only tooling used by Artillery. No
-  `cross-spawn` code ships in Lambda bundles or production runtime
-  dependencies.
-- **Revisit:** when Artillery, Execa, or another upstream dependency can
-  consume a version that resolves the advisory.
+- **Corrected (2026-12-09, PAY-518):** PAY-516 filed this advisory under
+  `cross-spawn@7.1.2`. It is a `ws` advisory ("Memory exhaustion DoS via
+  unbounded automatic pong responses"). PAY-516's `cross-spawn@7.1.2` did
+  resolve GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, which is why Dependabot
+  closed #424; no `cross-spawn` advisory remains.
+- **Reason it can't be fixed now:** the fix is in `ws@8.23.0`, but
+  `engine.io-client@6.6.8`, its latest release, declares `ws: ~8.21.0`.
+  `npm audit fix --force` downgrades `artillery` to `0.0.2`, which is not a
+  fix. No override was taken (see "be cautious with overrides" above).
+- **Mitigation:** the DoS needs a malicious WebSocket server. Only artillery's
+  socket.io engine loads this `ws`, and both scenarios
+  (`src/test/performance/artillery/scenarios/`) are HTTP-only. Dev-only;
+  `npm audit --omit=dev` reports 0.
+- **Revisit:** when `engine.io-client` allows `ws@^8.23`, or if a scenario
+  starts using the socket.io or WebSocket engine.
 
 ### CVE-2026-111497 / GHSA-9v8h-qqgm-4m35 — Node.js Brotli decoder (critical) — accepted until AWS patches the Lambda runtime (2026-10-23)
 
@@ -411,41 +447,44 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   PO was asked for a ticket to check the version after the next deploy and to
   evaluate pinning the runtime, matching the test server's follow-up.
 
-### GHSA-qxr8-q827-836c — glob@13.0.7 (moderate) — accepted (2026-11-10)
+### GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g — glob@13.0.7 (moderate) — accepted (2026-11-10, updated 2026-12-09)
 
 **From: Jest** (`@jest/reporters`, `jest-config`, `jest-runtime` and
 `test-exclude`, all on `glob@^13.0.6`)
 
-- **Reason it can't be fixed now:** the fix is in `14.0.2`, a major past every
-  parent's declared range, including `jest@30.5.2` (latest). No override was
-  taken: forcing a major under Jest for a dev-only path isn't worth the risk.
-- **Mitigation:** the advisory is an `AbortSignal` not stopping a glob walk. No
-  Jest caller passes a `signal`, and every pattern comes from this repo's Jest
-  config. Nothing from this chain ships in the Lambda artifact.
-- **Revisit:** when Jest moves to `glob@^14`.
+- **Reason it can't be fixed now:** both are fixed only after `14.0.5`, a major
+  past every parent's declared range, including `jest@30.5.2` (latest). No
+  override was taken: forcing a major under Jest for a dev-only path isn't
+  worth the risk. `rimraf`'s own `glob@14.0.9` is already past both.
+- **Mitigation:** GHSA-qxr8-q827-836c is `ignore` patterns skipping the brace
+  expansion limit (DoS); GHSA-c6wh-w8c3-cv3g (added 2026-12-09) is an absolute
+  `ignore` pattern being skipped when `root`/`cwd` contains braces. Every
+  pattern and path comes from this repo's Jest config and checkout, never
+  untrusted input. Nothing from this chain ships in the Lambda artifact.
+- **Corrected (2026-12-09):** the 2026-11-10 mitigation described
+  GHSA-qxr8-q827-836c as an `AbortSignal` issue; the advisory is the
+  `ignore`/brace-expansion limit above.
+- **Revisit:** when Jest moves to `glob@^14.0.6` or later.
 
-### GHSA-g3hv-75wg-m249 — minimatch@10.2.6 (moderate) — accepted (2026-11-10)
+### GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4 — minimatch@10.2.6 (moderate) — accepted (2026-11-10, updated 2026-12-09)
 
 **From: Jest and Artillery** (`glob@13.0.7`, `test-exclude@8.0.0`,
 `artillery` → `@oclif/core`, and our `matcher-collection` override)
 
-- **Reason it can't be fixed now:** the fix is in `11.0.1`. Every parent declares
-  `^10`, so only a global major override would clear it. Bumping just the
-  `matcher-collection` override would add a second copy and leave the finding.
-  That override stays, because it blocks the high brace-expansion advisory above.
-- **Mitigation:** the advisory is DoS from a crafted brace pattern. The patterns
-  here are Jest's `testMatch`/coverage globs and artillery's own CLI globs,
-  never untrusted input. Dev-only; nothing ships in the Lambda artifact.
+- **Reason it can't be fixed now:** the fixes are in `11.0.1` and `11.0.8`.
+  Every parent declares `^10`, so only a global major override would clear
+  them. Bumping just the `matcher-collection` override would add a second copy
+  and leave the finding. That override stays, because it blocks the high
+  brace-expansion advisory above.
+- **Mitigation:** GHSA-g3hv-75wg-m249 is DoS from a crafted brace pattern;
+  GHSA-c859-jr93-m5j4 (added 2026-12-09) is `minimatch.escape()` output
+  matching more or less than its literal input. The patterns here are Jest's
+  `testMatch`/coverage globs and artillery's own CLI globs, never untrusted
+  input. Dev-only; nothing ships in the Lambda artifact.
+- **Resolved (2026-12-09):** GHSA-3924-r96c-gp9w, reported briefly against
+  `rimraf`'s `minimatch@11.0.9`, cleared when `npm update` moved that copy to
+  `11.0.12`.
 - **Revisit:** together with `glob`, when Jest moves to `glob@^14`.
-
-### GHSA-gcqx-w48m-w2h4 — deepmerge@4.3.1 (low) — accepted (2026-11-10)
-
-**From: Jest** (`jest` → `@jest/core` → `jest-config`)
-
-- **Reason it can't be fixed now:** `4.3.1` is the latest release; there is no fix.
-- **Mitigation:** prototype poisoning via `mergeObject()`. `jest-config` only
-  merges Jest's defaults with this repo's Jest config. Dev-only.
-- **Revisit:** when a fixed release ships, or `jest-config` drops `deepmerge`.
 
 ### GHSA-8cw4-87c7-c6xx — csv-parse@<7.0.2 (moderate) — accepted (2026-09-09, re-confirmed 2026-10-23)
 
@@ -488,3 +527,7 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   `csv-parse@^4.16.3`. `npm audit` reports 26 findings (22 moderate, 4 low, no
   high/critical): this one plus `glob`, `minimatch` and `deepmerge` above.
   `npm audit --omit=dev` reports 0.
+- **Re-confirmed (2026-12-09):** `artillery` is still `2.0.34` and still declares
+  `csv-parse@^4.16.3`. `npm audit` reports 27 findings (23 moderate, 4 high, no
+  critical): this one, `glob` and `minimatch` above, and the accepted `ws`
+  chain (the 4 high). `npm audit --omit=dev` reports 0.
