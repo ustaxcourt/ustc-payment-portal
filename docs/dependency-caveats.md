@@ -507,7 +507,7 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   `11.0.12`.
 - **Revisit:** together with `glob`, when Jest moves to `glob@^14`.
 
-### GHSA-8cw4-87c7-c6xx — csv-parse@<7.0.2 (moderate) — accepted (2026-09-09, re-confirmed 2026-10-23)
+### GHSA-8cw4-87c7-c6xx — csv-parse@<7.0.2 (moderate) — accepted (2026-09-09, re-confirmed 2026-12-09)
 
 **From: Artillery**
 
