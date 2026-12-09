@@ -39,7 +39,7 @@ For each runtime package (or group of related packages), check off the **affecte
 
 ### Development dependencies
 
-Verification of these is usually covered by CI (`npm run lint`, `npm run tsc`, `npm test`). Call out manual checks only when a tool change can affect local workflows (e.g. the local stack's Docker/Postgres setup, Jest config, tsx).
+Verification of these is usually covered by CI (`npm run lint`, `npm run tsc`, `npm test`). Call out manual checks only when a tool change can affect local workflows (e.g. the local stack's Docker/Postgres setup, Jest config, ts-node).
 
 | Package | Version | Purpose | Used in |
 |---|---:|---|---|

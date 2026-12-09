@@ -11,7 +11,4 @@ Move to Node.js 26 LTS.
 - The deployed Lambdas move from `nodejs24.x` to `nodejs26.x`, with the
   esbuild bundle targeting `node26`. The local stack's `db-init` container
   uses `node:26`.
-- Replace `ts-node` and `tsconfig-paths` with `tsx`, which was already a
-  dependency, for `generate:openapi`, `print:fee-keys`,
-  `check:migration-safety` and the `knex` CLI.
 - Remove the unused `uuid` and `@types/node-fetch` devDependencies.

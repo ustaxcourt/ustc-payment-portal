@@ -1,4 +1,4 @@
-#!/usr/bin/env tsx
+#!/usr/bin/env ts-node
 /* istanbul ignore file -- stdout wrapper around staticFees; the resolution logic it feeds is unit-tested in fees.test.ts. */
 /**
  * Prints every configured fee key as a JSON array.

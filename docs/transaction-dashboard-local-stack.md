@@ -34,7 +34,7 @@ The local stack is used to verify transaction dashboard behavior end-to-end:
 After Docker Compose starts Postgres and seeds the database, run the Express dev server locally:
 
 ```bash
-npx tsx src/devServer.ts
+npx ts-node src/devServer.ts
 ```
 
 The server starts on port 8080 and serves both the payment portal API and the dashboard transaction endpoints.
@@ -43,7 +43,7 @@ The server starts on port 8080 and serves both the payment portal API and the da
 
 1. Postgres becomes healthy.
 2. `db-init` applies root migrations and seeds.
-3. Run `npx tsx src/devServer.ts` to start the API on port 8080.
+3. Run `npx ts-node src/devServer.ts` to start the API on port 8080.
 
 This ordering prevents the API from starting before the `transactions` table exists and has seed data.
 
@@ -82,7 +82,7 @@ docker compose up -d
 Run the dev server (after Postgres is running):
 
 ```bash
-npx tsx src/devServer.ts
+npx ts-node src/devServer.ts
 ```
 
 Show Docker logs:

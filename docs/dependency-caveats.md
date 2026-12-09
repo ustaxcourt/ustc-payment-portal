@@ -30,14 +30,12 @@ enough context that the next person doesn't have to re-derive the decision.
 
 - **Current:** `^6.0.3`. **Available latest:** `7.0.2`.
 - **Reason:** TypeScript 7 is a major release. Our toolchain still targets the
-  6.x line — `ts-jest@^29.4.15`, `tsup@^9.0.0`, and
+  6.x line — `ts-jest@^29.4.15`, `tsup@^9.0.0`, `ts-node@^10.9.2`, and
   `@biomejs/biome@^2.6.7` — and none are confirmed compatible with the TS7
   compiler/API. A blind bump risks breaking type-check, the Jest transform, and
   the build in one step, with a blast radius across the whole package.
-  (`ts-node` was removed in PAY-513; `tsx` transpiles with esbuild and does not
-  use the TypeScript compiler API.)
 - **Plan:** Cut a dedicated follow-up ticket to validate the toolchain against
-  TS7 (upgrade `ts-jest`/`tsup` first, then the compiler), and flag
+  TS7 (upgrade `ts-jest`/`tsup`/`ts-node` first, then the compiler), and flag
   the PO. Not appropriate to bundle into recurring dependency maintenance.
 - **Ticket:** not cut yet as of 2026-11-10; the PO was asked for one in PAY-507.
 
@@ -49,7 +47,8 @@ enough context that the next person doesn't have to re-derive the decision.
   `node:26`. Runtime, types, bundle target and CI stay on one line.
 - **Floor raised, not widened:** DAWSON installs with `engine-strict=true`, so
   this release fails its install until DAWSON is on Node 26.15.0 or later. The
-  changeset is marked major for that reason.
+  changeset is `minor` rather than major only because the package is
+  pre-release.
 - **Breaking changes reviewed (26.0.0):** removed `_stream_*` modules,
   `http.Server.prototype.writeHeader()` and `--experimental-transform-types`;
   runtime-deprecated `module.register()` and crypto DEP0203/DEP0204; undici 8
@@ -57,12 +56,16 @@ enough context that the next person doesn't have to re-derive the decision.
   Pay.gov mTLS goes through `node-fetch` with `https.Agent`, not undici. The only
   native addon is `unix-dgram` (artillery → hot-shots, perf tests only), which
   `npm ci` rebuilds.
-- **Dependencies removed in the same change:** `ts-node` and `tsconfig-paths`
-  (`tsx`, already a runtime dependency, reads tsconfig `paths` itself), `uuid`
-  (unused; code uses `crypto.randomUUID()`), and `@types/node-fetch` (v2 types;
-  `node-fetch` 3 ships its own). Node's built-in type stripping was not adopted
-  in place of `tsx` because it ignores tsconfig `paths`, which `src/` and the
-  seeds rely on.
+- **Dependencies removed in the same change:** `uuid` (unused; code uses
+  `crypto.randomUUID()`) and `@types/node-fetch` (v2 types; `node-fetch` 3
+  ships its own).
+- **`ts-node` kept, retirement deferred:** replacing `ts-node` and
+  `tsconfig-paths` with `tsx` was tried in PAY-513 and backed out. `ts-node`
+  type-checks the knex CLI's migrations, seeds and `knexfile.ts` at run time,
+  and `npm run tsc` only covers `src/`. Retiring it needs `tsc` coverage for
+  `db/` and `knexfile.ts` in the same change. Node's built-in type stripping
+  is not a substitute either, because it ignores tsconfig `paths`, which
+  `src/` and the seeds rely on.
 - **Source:** [Node.js v26.0.0 release notes](https://nodejs.org/en/blog/release/v26.0.0),
   [AWS Lambda adds Node.js 26](https://aws.amazon.com/about-aws/whats-new/2026/11/aws-lambda-nodejs-26/).
 
