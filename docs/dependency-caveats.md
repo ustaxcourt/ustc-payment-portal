@@ -41,14 +41,14 @@ enough context that the next person doesn't have to re-derive the decision.
   the PO. Not appropriate to bundle into recurring dependency maintenance.
 - **Ticket:** not cut yet as of 2026-11-10; the PO was asked for one in PAY-507.
 
-### Node.js 24.22.3 → 26.14.0 LTS; `engines.node` floor raised to 26.14.0 (2026-12-08, PAY-513)
+### Node.js 24.22.3 → 26.15.0 LTS; `engines.node` floor raised to 26.15.0 (2026-12-08, PAY-513)
 
-- **What moved together:** `.nvmrc` `26.14.0`, `engines.node`
-  `>=26.14.0 <27.0.0`, `@types/node` `^26.6.11`, Lambda runtime `nodejs26.x`
+- **What moved together:** `.nvmrc` `26.15.0`, `engines.node`
+  `>=26.15.0 <27.0.0`, `@types/node` `^26.6.11`, Lambda runtime `nodejs26.x`
   (GA November 2026), esbuild `--target=node26`, and the `db-init` Docker image
   `node:26`. Runtime, types, bundle target and CI stay on one line.
 - **Floor raised, not widened:** DAWSON installs with `engine-strict=true`, so
-  this release fails its install until DAWSON is on Node 26.14.0 or later. The
+  this release fails its install until DAWSON is on Node 26.15.0 or later. The
   changeset is marked major for that reason.
 - **Breaking changes reviewed (26.0.0):** removed `_stream_*` modules,
   `http.Server.prototype.writeHeader()` and `--experimental-transform-types`;
@@ -413,9 +413,8 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   evaluate pinning the runtime, matching the test server's follow-up.
 - **Superseded by the Node 26 move (2026-12-08, PAY-513):** the Lambdas move to
   `nodejs26.x`. After the PAY-513 deploy, read `process.version` from a
-  deployed function and confirm it is at or past the 26.x release that carries
-  the CVE-2026-111497 fix (see the October 2026 Node.js security release notes),
-  then move this entry to "Removed".
+  deployed function and confirm it is 26.12.1 or later (the first 26.x release
+  with the CVE-2026-111497 fix), then move this entry to "Removed".
 
 ### GHSA-3g3m-2fjr-6pw4 — glob@13.0.7 (moderate) — accepted (2026-11-10)
 

@@ -7,7 +7,7 @@
     "payment-portal": "bin/ustc-payment-portal.js"
   },
   "engines": {
-    "node": ">=26.14.0 <27.0.0"
+    "node": ">=26.15.0 <27.0.0"
   },
   "scripts": {
     "clean": "rimraf dist/*",
