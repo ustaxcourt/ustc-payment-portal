@@ -26,7 +26,7 @@ enough context that the next person doesn't have to re-derive the decision.
 
 ## Deferred upgrades
 
-### TypeScript 6.0.3 → 7.0.2 — deferred (2026-07-09, re-confirmed 2026-11-10)
+### TypeScript 6.0.3 → 7.0.2 — deferred (2026-07-09, re-confirmed 2026-12-09)
 
 - **Current:** `^6.0.3`. **Available latest:** `7.0.2`.
 - **Reason:** TypeScript 7 is a major release. Our toolchain still targets the
@@ -37,11 +37,14 @@ enough context that the next person doesn't have to re-derive the decision.
 - **Plan:** Cut a dedicated follow-up ticket to validate the toolchain against
   TS7 (upgrade `ts-jest`/`tsup`/`ts-node` first, then the compiler), and flag
   the PO. Not appropriate to bundle into recurring dependency maintenance.
-- **Ticket:** not cut yet as of 2026-11-10; the PO was asked for one in PAY-507.
+- **Ticket:** not cut yet as of 2026-12-09; the PO was asked for one in PAY-507
+  and again in PAY-518.
+- **Re-confirmed (2026-12-09):** `ts-jest@29.4.15` (latest) still declares
+  `typescript: ">=4.3 <7"`, so TS7 would break the Jest transform's peer range.
 
-### @types/node@^24.19.2 → ^26.6.6 — deferred (2026-07-20, re-confirmed 2026-11-10)
+### @types/node@^24.19.4 → ^26.6.11 — deferred (2026-07-20, re-confirmed 2026-12-09)
 
-- **Current:** `@types/node@^24.19.2`. **Available latest:** `^26.6.6`.
+- **Current:** `@types/node@^24.19.4`. **Available latest:** `^26.6.11`.
 - **Reason:** `@types/node` must track the runtime, not lead it. `engines.node`
   is `>=24.22.3 <25.0.0` and `.nvmrc` pins `24.22.3`, so the ambient Node types
   are intentionally held on the 24 line. A proposed upgrade to
@@ -55,6 +58,24 @@ enough context that the next person doesn't have to re-derive the decision.
 - **Mismatch resolved (2026-10-23):** the Lambdas moved from `nodejs22.x` to
   `nodejs24.x` and esbuild now targets `node24`, so the Node 24 types match
   production.
+
+### Node.js 24.22.3 → 24.24.0 — deferred to the Node 26 upgrade (2026-12-09, PAY-518)
+
+- **Current:** `.nvmrc` `24.22.3`. **Available:** `24.24.0` (2026-12-07
+  security release) and `26.15.0`.
+- **What 24.24.0 fixes:** 16 CVEs. High: http2 (CVE-2026-143941), tls
+  (CVE-2026-143942, -143943) and crypto (CVE-2026-143948); 11 medium in http2,
+  tls, https, http and net; 1 low in the permission model. Bundles openssl
+  3.5.10 and undici 7.30.4.
+- **Source:** [Node.js 24.24.0 release notes](https://nodejs.org/en/blog/release/v24.24.0).
+- **Why deferred:** a separate branch is moving the repo to Node 26 (LTS since
+  October; Lambda `nodejs26.x` went GA in November). Bumping `.nvmrc` here
+  would only conflict with that work, which takes `.nvmrc` past these fixes.
+- **Lambda:** unaffected by `.nvmrc` either way (see the 24.22.3 entry).
+- **Revisit:** if the Node 26 upgrade slips past the next dependency pass,
+  bump `.nvmrc` to the latest 24.x security release instead. When the Node 26
+  work raises `engines.node`, note that DAWSON installs with
+  `engine-strict=true` (see the 24.22.1 entry).
 
 ### Node.js 24.22.1 → 24.22.3 in `.nvmrc`; `engines.node` floor held at 24.22.3 (2026-11-24, PAY-508)
 
