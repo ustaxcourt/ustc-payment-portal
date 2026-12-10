@@ -59,13 +59,6 @@ enough context that the next person doesn't have to re-derive the decision.
 - **Dependencies removed in the same change:** `uuid` (unused; code uses
   `crypto.randomUUID()`) and `@types/node-fetch` (v2 types; `node-fetch` 3
   ships its own).
-- **`ts-node` kept, retirement deferred:** replacing `ts-node` and
-  `tsconfig-paths` with `tsx` was tried in PAY-513 and backed out. `ts-node`
-  type-checks the knex CLI's migrations, seeds and `knexfile.ts` at run time,
-  and `npm run tsc` only covers `src/`. Retiring it needs `tsc` coverage for
-  `db/` and `knexfile.ts` in the same change. Node's built-in type stripping
-  is not a substitute either, because it ignores tsconfig `paths`, which
-  `src/` and the seeds rely on.
 - **Source:** [Node.js v26.0.0 release notes](https://nodejs.org/en/blog/release/v26.0.0),
   [AWS Lambda adds Node.js 26](https://aws.amazon.com/about-aws/whats-new/2026/11/aws-lambda-nodejs-26/).
 
