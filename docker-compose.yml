@@ -18,7 +18,7 @@ services:
       - postgres18_data:/var/lib/postgresql
 
   db-init:
-    image: node:24
+    image: node:26
     working_dir: /workspace
     depends_on:
       postgres:

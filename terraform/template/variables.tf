@@ -35,7 +35,7 @@ variable "node_env" {
 variable "lambda_runtime" {
   description = "Runtime for Lambda functions"
   type        = string
-  default     = "nodejs24.x"
+  default     = "nodejs26.x"
 }
 
 
