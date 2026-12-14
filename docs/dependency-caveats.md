@@ -197,7 +197,29 @@ enough context that the next person doesn't have to re-derive the decision.
   skipped), and all 9 `build:lambda` bundles start with `"use strict"` and
   load.
 
-### Terraform provider lockfiles — what is and isn't in scope (2026-09-17, updated 2026-12-09)
+### HashiCorp provider and CLI upgrades — on hold for HCSEC-2026-64 (2026-12-14, PAY-518)
+
+- **Why:** HashiCorp detected malicious activity in its CI systems on
+  2026-12-05 ([HCSEC-2026-64](https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems-updated-december-11-2026/78844)).
+  As of its 2026-12-14 update the investigation is not complete, no provider
+  version is named safe or unsafe, and users are told to pin with lock files
+  and "temporarily avoid automated upgrades".
+- **What we hold:** no new `hashicorp/*` provider versions. `bootstrap/` stays
+  on aws 6.73.0 instead of moving to 6.75.0 (released 2026-12-03, two days
+  before detection). CI's Terraform CLI is pinned to exactly `1.17.2`
+  (2026-11-11) in every `hashicorp/setup-terraform` step, instead of `~1.17.0`,
+  which would install any new 1.17.x automatically; 1.17.3 (2026-12-02) is
+  skipped for the same reason as 6.75.0.
+- **Not changed here:** the other seven AWS roots have been on 6.75.0 since
+  PAY-516 (merged 2026-12-08), and dev has applied with it since. Moving them
+  to 6.74.0 is a downgrade over state written by 6.75.0, so it needs a dev
+  plan to prove no resource schema version changed. Needs a ticket if the team
+  wants it.
+- **Revisit:** when HashiCorp declares the investigation complete or names
+  affected versions. Then refresh all roots to the newest version it confirms,
+  and return the CLI pin to `~1.17.0` or keep an exact pin deliberately.
+
+### Terraform provider lockfiles — what is and isn't in scope (2026-09-17, updated 2026-12-14)
 
 - **Current:** the Terraform CLI was taken to `~> 1.17.0` repo-wide on
   2026-10-23 (from `~> 1.16.0` on 2026-09-17), with CI's `terraform_version`
@@ -210,12 +232,13 @@ enough context that the next person doesn't have to re-derive the decision.
 - **2026-12-09 (PAY-518):** all 8 roots refreshed with
   `terraform init -upgrade -backend=false` (in a throwaway `TF_DATA_DIR`) and
   `terraform providers lock -platform=linux_amd64 -platform=linux_arm64
-  -platform=darwin_amd64 -platform=darwin_arm64`. aws 6.75.0 everywhere,
-  including `bootstrap/` (was 6.73.0); archive 2.8.1, random 3.9.1 and
-  `integrations/github` 6.13.0 are still the latest. PAY-516 left
-  `foundation/stg-networking` with a single `h1:` hash; it now carries all
-  four platforms. CLI 1.17.3 is the latest release and already within
-  `~> 1.17.0`, so no constraint change.
+  -platform=darwin_amd64 -platform=darwin_arm64`. The seven AWS roots other
+  than `bootstrap/` stay on aws 6.75.0 (from PAY-516), with stale hashes
+  dropped; `bootstrap/` stays on 6.73.0 (see the HCSEC-2026-64 hold below).
+  archive 2.8.1, random 3.9.1 and `integrations/github` 6.13.0 are still the
+  latest. PAY-516 left `foundation/stg-networking` with a single `h1:` hash;
+  it now carries all four platforms. CI's Terraform CLI is pinned to exactly
+  `1.17.2` (was `~1.17.0`).
 - **All 8 tracked roots:** `bootstrap/`, `environments/{dev,stg,prod}/`,
   `environments/foundation/{dev,stg,prod}-networking/` and
   `environments/foundation/github/`. Refresh every one in each pass. On
