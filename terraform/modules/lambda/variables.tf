@@ -12,7 +12,7 @@ variable "lambda_execution_role_arn" {
 variable "runtime" {
   description = "Lambda runtime"
   type        = string
-  default     = "nodejs24.x"
+  default     = "nodejs26.x"
 }
 
 variable "payment_lambda_timeout" {

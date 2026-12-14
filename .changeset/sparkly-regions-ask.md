@@ -1,5 +1,5 @@
 ---
-"payment-portal": patch
+"@ustaxcourt/payment-portal": patch
 ---
 
 Routine dependency maintenance:
