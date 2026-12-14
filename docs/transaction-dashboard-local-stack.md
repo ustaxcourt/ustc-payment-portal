@@ -21,7 +21,7 @@ The local stack is used to verify transaction dashboard behavior end-to-end:
 - Healthcheck: `pg_isready -U user -d mydb`
 
 2. `db-init` (one-shot initializer)
-- Image: `node:24`
+- Image: `node:26`
 - Runs from repository root (`/workspace`)
 - Waits for healthy `postgres`
 - Runs: `npm ci && npm run migrate:latest && npm run seed:run`

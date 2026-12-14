@@ -29,3 +29,6 @@ terraform/modules/**/.terraform.lock.hcl
 
 # Playwright test results
 failure-summary.json
+
+# Written by npm run check:migration-safety
+migration-safety-report.md

@@ -42,40 +42,34 @@ enough context that the next person doesn't have to re-derive the decision.
 - **Re-confirmed (2026-12-09):** `ts-jest@29.4.15` (latest) still declares
   `typescript: ">=4.3 <7"`, so TS7 would break the Jest transform's peer range.
 
-### @types/node@^24.19.4 → ^26.6.11 — deferred (2026-07-20, re-confirmed 2026-12-09)
+### Node.js 24.22.3 → 26.15.0 LTS; `engines.node` floor raised to 26.15.0 (2026-12-08, PAY-513)
 
-- **Current:** `@types/node@^24.19.4`. **Available latest:** `^26.6.11`.
-- **Reason:** `@types/node` must track the runtime, not lead it. `engines.node`
-  is `>=24.22.3 <25.0.0` and `.nvmrc` pins `24.22.3`, so the ambient Node types
-  are intentionally held on the 24 line. A proposed upgrade to
-  `@types/node@^26.1.1` was reverted because it would expose Node 26 APIs in
-  TypeScript that are not available in the supported Node 24 runtime. This could
-  allow code to compile successfully while failing at runtime and may mask
-  compatibility issues. The Node type definitions must remain aligned with the
-  project's supported Node version.
-- **Plan:** Revisit only when the Node runtime itself moves off 24 (new
-  `engines`/`.nvmrc` floor); bump `@types/node` to match in the same change.
-- **Mismatch resolved (2026-10-23):** the Lambdas moved from `nodejs22.x` to
-  `nodejs24.x` and esbuild now targets `node24`, so the Node 24 types match
-  production.
+- **What moved together:** `.nvmrc` `26.15.0`, `engines.node`
+  `>=26.15.0 <27.0.0`, `@types/node` `^26.6.11`, Lambda runtime `nodejs26.x`
+  (GA November 2026), esbuild `--target=node26`, and the `db-init` Docker image
+  `node:26`. Runtime, types, bundle target and CI stay on one line.
+- **Floor raised, not widened:** DAWSON installs with `engine-strict=true`, so
+  this release fails its install until DAWSON is on Node 26.15.0 or later. The
+  changeset is `minor` rather than major only because the package is
+  pre-release.
+- **Breaking changes reviewed (26.0.0):** removed `_stream_*` modules,
+  `http.Server.prototype.writeHeader()` and `--experimental-transform-types`;
+  runtime-deprecated `module.register()` and crypto DEP0203/DEP0204; undici 8
+  behind global `fetch`; new `NODE_MODULE_VERSION` 147. None are used in `src/`.
+  Pay.gov mTLS goes through `node-fetch` with `https.Agent`, not undici. The only
+  native addon is `unix-dgram` (artillery → hot-shots, perf tests only), which
+  `npm ci` rebuilds.
+- **Dependencies removed in the same change:** `uuid` (unused; code uses
+  `crypto.randomUUID()`) and `@types/node-fetch` (v2 types; `node-fetch` 3
+  ships its own).
+- **Source:** [Node.js v26.0.0 release notes](https://nodejs.org/en/blog/release/v26.0.0),
+  [AWS Lambda adds Node.js 26](https://aws.amazon.com/about-aws/whats-new/2026/11/aws-lambda-nodejs-26/).
 
-### Node.js 24.22.3 → 24.24.0 — deferred to the Node 26 upgrade (2026-12-09, PAY-518)
+### Removed: @types/node@^24 deferral — upgraded to `^26.6.11` (2026-12-08, PAY-513)
 
-- **Current:** `.nvmrc` `24.22.3`. **Available:** `24.24.0` (2026-12-07
-  security release) and `26.15.0`.
-- **What 24.24.0 fixes:** 16 CVEs. High: http2 (CVE-2026-143941), tls
-  (CVE-2026-143942, -143943) and crypto (CVE-2026-143948); 11 medium in http2,
-  tls, https, http and net; 1 low in the permission model. Bundles openssl
-  3.5.10 and undici 7.30.4.
-- **Source:** [Node.js 24.24.0 release notes](https://nodejs.org/en/blog/release/v24.24.0).
-- **Why deferred:** a separate branch is moving the repo to Node 26 (LTS since
-  October; Lambda `nodejs26.x` went GA in November). Bumping `.nvmrc` here
-  would only conflict with that work, which takes `.nvmrc` past these fixes.
-- **Lambda:** unaffected by `.nvmrc` either way (see the 24.22.3 entry).
-- **Revisit:** if the Node 26 upgrade slips past the next dependency pass,
-  bump `.nvmrc` to the latest 24.x security release instead. When the Node 26
-  work raises `engines.node`, note that DAWSON installs with
-  `engine-strict=true` (see the 24.22.1 entry).
+- **Removed because:** the deferral's condition was met. `@types/node` was held
+  on 24 so types could not lead the runtime; PAY-513 moved `engines`, `.nvmrc`
+  and the Lambda runtime to Node 26 in the same change.
 
 ### Node.js 24.22.1 → 24.22.3 in `.nvmrc`; `engines.node` floor held at 24.22.3 (2026-11-24, PAY-508)
 
@@ -414,6 +408,16 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   `deepmerge@4.3.1` is still in the tree. It was never in
   `ACCEPTED_ADVISORIES` (low is below the gate).
 
+### Removed: GHSA-37g9-w4hg-h9qr — ws@8.21.3 (high) — resolved upstream (2026-12-14, PAY-518)
+
+- **Was:** accepted on 2026-12-04 (filed under `cross-spawn`, corrected
+  2026-12-09). Reached via `artillery@2.0.34` → `socket.io-client@4.8.4` →
+  `engine.io-client` → `ws`; `engine.io-client@6.6.8` pinned `ws: ~8.21.0`.
+- **Why it was dropped:** `engine.io-client@6.6.9` resolves `ws@8.23.2`, past
+  the `8.23.0` fix, so `npm audit` no longer reports it. Removed from
+  `ACCEPTED_ADVISORIES` in `scripts/security-audit.sh` so a regression fails the
+  gate instead of passing silently.
+
 ### Accepted vulnerabilities
 
 <!-- Format:
@@ -423,27 +427,6 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
 - **Mitigation:** ...
 - **Revisit:** <condition or date>
 -->
-
-### GHSA-37g9-w4hg-h9qr — ws@8.21.3 (high) — accepted (2026-12-04, corrected 2026-12-09)
-
-**From: Artillery** (`artillery@2.0.34` → `socket.io-client@4.8.4` →
-`engine.io-client@6.6.8` → `ws@8.21.3`)
-
-- **Corrected (2026-12-09, PAY-518):** PAY-516 filed this advisory under
-  `cross-spawn@7.1.2`. It is a `ws` advisory ("Memory exhaustion DoS via
-  unbounded automatic pong responses"). PAY-516's `cross-spawn@7.1.2` did
-  resolve GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, which is why Dependabot
-  closed #424; no `cross-spawn` advisory remains.
-- **Reason it can't be fixed now:** the fix is in `ws@8.23.0`, but
-  `engine.io-client@6.6.8`, its latest release, declares `ws: ~8.21.0`.
-  `npm audit fix --force` downgrades `artillery` to `0.0.2`, which is not a
-  fix. No override was taken (see "be cautious with overrides" above).
-- **Mitigation:** the DoS needs a malicious WebSocket server. Only artillery's
-  socket.io engine loads this `ws`, and both scenarios
-  (`src/test/performance/artillery/scenarios/`) are HTTP-only. Dev-only;
-  `npm audit --omit=dev` reports 0.
-- **Revisit:** when `engine.io-client` allows `ws@^8.23`, or if a scenario
-  starts using the socket.io or WebSocket engine.
 
 ### CVE-2026-111497 / GHSA-9v8h-qqgm-4m35 — Node.js Brotli decoder (critical) — accepted until AWS patches the Lambda runtime (2026-10-23)
 
@@ -467,6 +450,10 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
 - **Not yet verified (2026-11-10):** no runtime reading was taken this pass. The
   PO was asked for a ticket to check the version after the next deploy and to
   evaluate pinning the runtime, matching the test server's follow-up.
+- **Superseded by the Node 26 move (2026-12-08, PAY-513):** the Lambdas move to
+  `nodejs26.x`. After the PAY-513 deploy, read `process.version` from a
+  deployed function and confirm it is 26.12.1 or later (the first 26.x release
+  with the CVE-2026-111497 fix), then move this entry to "Removed".
 
 ### GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g — glob@13.0.7 (moderate) — accepted (2026-11-10, updated 2026-12-09)
 
@@ -507,7 +494,26 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   `11.0.12`.
 - **Revisit:** together with `glob`, when Jest moves to `glob@^14`.
 
-### GHSA-8cw4-87c7-c6xx — csv-parse@<7.0.2 (moderate) — accepted (2026-09-09, re-confirmed 2026-12-09)
+### GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff — css-what@6.2.2 (moderate) — accepted (2026-12-14, PAY-518)
+
+**From: Artillery** (`artillery@2.0.34` → `cheerio@1.2.0` →
+`cheerio-select@2.1.0` → `css-what@6.2.2`)
+
+- **What they are:** CSS-delimiter injection when re-serialising selectors, and
+  two stack overflows on deeply nested selectors (parse and stringify).
+- **Reason it can't be fixed now:** the fix is `css-what@8.1.0` (published
+  2026-12-02), but `cheerio-select@2.1.0`, its latest release, declares
+  `css-what: ^6.1.0`. `npm audit fix --force` downgrades `artillery` to
+  `0.0.2`. No override: a two-major jump inside cheerio for a path this repo
+  doesn't use.
+- **Mitigation:** cheerio only parses selectors that a scenario supplies
+  (artillery's `selector` capture). Both scenarios in
+  `src/test/performance/artillery/scenarios/` capture with `json:` only.
+  Dev-only; `npm audit --omit=dev` reports 0.
+- **Revisit:** when `cheerio-select` allows `css-what@^8.1`, or if a scenario
+  adds a `selector` capture.
+
+### GHSA-8cw4-87c7-c6xx — csv-parse@<7.0.2 (moderate) — accepted (2026-09-09, re-confirmed 2026-12-14)
 
 **From: Artillery**
 
@@ -552,3 +558,7 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   `csv-parse@^4.16.3`. `npm audit` reports 27 findings (23 moderate, 4 high, no
   critical): this one, `glob` and `minimatch` above, and the accepted `ws`
   chain (the 4 high). `npm audit --omit=dev` reports 0.
+- **Re-confirmed (2026-12-14, Node 26.15.0):** still `artillery@2.0.34` and
+  `csv-parse@4.16.3`. `npm audit` reports 28 moderate, 0 high: this one, `glob`,
+  `minimatch` and `css-what`. The `ws` high cleared (see "Removed" above).
+  `npm audit --omit=dev` reports 0.
