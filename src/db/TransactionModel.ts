@@ -625,17 +625,16 @@ export default class TransactionModel extends Model {
       }
 
       if (row.transactionStatus === "processing") {
-        if (!isStaleProcessingTransaction(row)) {
-          throw new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE);
-        }
-      } else if (row.transactionStatus !== "initiated") {
+        throw new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE);
+      }
+
+      if (row.transactionStatus !== "initiated") {
         throw new GoneError(TOKEN_NO_LONGER_VALID_MESSAGE);
       }
 
-      // Reached only for a fresh `initiated` row or a stale `processing` reclaim.
-      // Pay.gov's token TTL applies uniformly to both regardless of our internal
-      // transactionStatus — checked once here, after all more-specific Gone/Conflict
-      // reasons have had priority.
+      // Only initiated transactions can be claimed for processing.
+      // Stale processing transactions must be reconciled with Pay.gov
+      // before another payment attempt can be permitted.
       const tokenAgeMs = Date.now() - new Date(row.createdAt).getTime();
       if (tokenAgeMs > MAX_TOKEN_AGE_MS) {
         throw new GoneError(TOKEN_EXPIRED_MESSAGE);
