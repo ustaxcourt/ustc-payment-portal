@@ -34,6 +34,7 @@ jest.mock("../db/TransactionModel", () => ({
     updateAfterPayGovResponse: jest.fn(),
     updateToFailed: jest.fn(),
     findByReferenceId: jest.fn(),
+    failObservedProcessing: jest.fn(),
   },
 }));
 
@@ -250,6 +251,28 @@ describe("processPayment", () => {
       mockUpdatedTransaction(null),
     );
     TransactionModelMock.findByReferenceId.mockResolvedValue([]);
+    TransactionModelMock.failObservedProcessing.mockResolvedValue(
+      mockFailedRow,
+    );
+    getActiveFeeMock.mockReturnValue({
+      fee: "fee-123",
+      tcsAppId: "USTAXCOURTPETITION",
+    });
+    TransactionModelMock.findByPaygovToken.mockResolvedValue(
+      mockInitiatedTransaction,
+    );
+    TransactionModelMock.claimForProcessing.mockResolvedValue(mockTransaction);
+    TransactionModelMock.updateAfterPayGovResponse.mockImplementation(
+      async (_id, _tid, _ts, _ps, paymentMethod) =>
+        mockUpdatedTransaction(paymentMethod),
+    );
+    TransactionModelMock.updateToFailed.mockResolvedValue(
+      mockUpdatedTransaction(null),
+    );
+    TransactionModelMock.failObservedProcessing.mockResolvedValue(
+      mockFailedRow,
+    );
+    TransactionModelMock.findByReferenceId.mockResolvedValue([]);
     getActiveFeeMock.mockReturnValue({
       fee: "fee-123",
       tcsAppId: "USTAXCOURTPETITION",
@@ -262,9 +285,7 @@ describe("processPayment", () => {
       createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
       lastUpdatedAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
     });
-    TransactionModelMock.findByPaygovToken.mockResolvedValueOnce(
-      row,
-    );
+    TransactionModelMock.findByPaygovToken.mockResolvedValueOnce(row);
     return row;
   };
 
@@ -315,59 +336,85 @@ describe("processPayment", () => {
     },
   );
 
-  it("preserves claim validation when Pay.gov has not completed the stale payment", async () => {
-    mockStaleTransaction();
-    jest
+  it("marks a stale processing transaction as failed without retrying the token when Pay.gov confirms failure", async () => {
+    const row = mockStaleTransaction();
+
+    const details = jest
       .spyOn(GetRequestRequest.prototype, "makeSoapRequest")
       .mockResolvedValueOnce({
         paygov_tracking_id: mockPayGovTrackingId,
         transaction_status: "Failed",
       });
-    TransactionModelMock.claimForProcessing.mockRejectedValueOnce(
-      new GoneError("Transaction token has expired."),
+
+    TransactionModelMock.findByReferenceId.mockResolvedValueOnce([
+      mockFailedRow,
+    ]);
+
+    const result = await processPayment(appContext, {
+      client: mockClient,
+      request: { token: "mock-token" },
+    });
+
+    expect(details).toHaveBeenCalledWith(appContext);
+
+    expect(TransactionModelMock.failObservedProcessing).toHaveBeenCalledWith(
+      row.agencyTrackingId,
+      row.lastUpdatedAt,
     );
 
-    await expect(
-      processPayment(appContext, {
-        client: mockClient,
-        request: { token: "mock-token" },
-      }),
-    ).rejects.toThrow(GoneError);
-    expect(TransactionModelMock.claimForProcessing).toHaveBeenCalledWith(
-      "mock-token",
-    );
+    expect(result).toMatchObject({
+      paymentStatus: "failed",
+      transactions: [
+        expect.objectContaining({
+          transactionStatus: "failed",
+        }),
+      ],
+    });
+
+    expect(TransactionModelMock.claimForProcessing).not.toHaveBeenCalled();
+
     expect(
       TransactionModelMock.updateAfterPayGovResponse,
     ).not.toHaveBeenCalled();
+
+    expect(TransactionModelMock.updateToFailed).not.toHaveBeenCalled();
   });
 
   it.each([new ZodError([]), new PayGovError("Pay.gov unavailable")])(
-    "does not fail or complete the payment when reconciliation is unavailable (%s)", async (error) => {
-    mockStaleTransaction();
-    jest
-      .spyOn(GetRequestRequest.prototype, "makeSoapRequest")
-      .mockRejectedValueOnce(error);
+    "does not fail or complete the payment when reconciliation is unavailable (%s)",
+    async (error) => {
+      mockStaleTransaction();
+      jest
+        .spyOn(GetRequestRequest.prototype, "makeSoapRequest")
+        .mockRejectedValueOnce(error);
 
-    await expect(
-      processPayment(appContext, {
-        client: mockClient,
-        request: { token: "mock-token" },
-      }),
-    ).rejects.toMatchObject({ statusCode: 502 });
-    expect(TransactionModelMock.claimForProcessing).not.toHaveBeenCalled();
-    expect(TransactionModelMock.updateToFailed).not.toHaveBeenCalled();
-  });
+      await expect(
+        processPayment(appContext, {
+          client: mockClient,
+          request: { token: "mock-token" },
+        }),
+      ).rejects.toMatchObject({ statusCode: 502 });
+      expect(TransactionModelMock.claimForProcessing).not.toHaveBeenCalled();
+      expect(TransactionModelMock.updateToFailed).not.toHaveBeenCalled();
+    },
+  );
 
   it("blocks stale completion without a tracking ID", async () => {
     const row = mockStaleTransaction();
     row.paygovTrackingId = "";
     const details = jest.spyOn(GetRequestRequest.prototype, "makeSoapRequest");
-    const write = jest.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const write = jest
+      .spyOn(process.stdout, "write")
+      .mockImplementation(() => true);
 
-    await expect(processPayment(appContext, {
-      client: mockClient, request: { token: "mock-token" },
-    })).rejects.toMatchObject({
-      statusCode: 409, message: ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE,
+    await expect(
+      processPayment(appContext, {
+        client: mockClient,
+        request: { token: "mock-token" },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE,
     });
     expect(details).not.toHaveBeenCalled();
     expect(TransactionModelMock.claimForProcessing).not.toHaveBeenCalled();
@@ -377,11 +424,13 @@ describe("processPayment", () => {
       PaymentOutcomeUnknown: 1,
       Environment: expect.any(String),
       _aws: {
-        CloudWatchMetrics: [{
-          Namespace: "USTC/PaymentPortal",
-          Dimensions: [["Environment"]],
-          Metrics: [{ Name: "PaymentOutcomeUnknown", Unit: "Count" }],
-        }],
+        CloudWatchMetrics: [
+          {
+            Namespace: "USTC/PaymentPortal",
+            Dimensions: [["Environment"]],
+            Metrics: [{ Name: "PaymentOutcomeUnknown", Unit: "Count" }],
+          },
+        ],
       },
     });
     expect(appContext.logger.warn).toHaveBeenCalledWith(
@@ -394,20 +443,39 @@ describe("processPayment", () => {
     "returns pending without completing the token again when Pay.gov reports %s",
     async (status) => {
       const row = mockStaleTransaction();
-      jest.spyOn(GetRequestRequest.prototype, "makeSoapRequest").mockResolvedValueOnce({
-        paygov_tracking_id: mockPayGovTrackingId, transaction_status: status,
-      });
-      TransactionModelMock.findByReferenceId.mockResolvedValueOnce([mockPendingRow]);
+      jest
+        .spyOn(GetRequestRequest.prototype, "makeSoapRequest")
+        .mockResolvedValueOnce({
+          paygov_tracking_id: mockPayGovTrackingId,
+          transaction_status: status,
+        });
+      TransactionModelMock.findByReferenceId.mockResolvedValueOnce([
+        mockPendingRow,
+      ]);
 
-      await expect(processPayment(appContext, {
-        client: mockClient, request: { token: "mock-token" },
-      })).resolves.toMatchObject({
+      await expect(
+        processPayment(appContext, {
+          client: mockClient,
+          request: { token: "mock-token" },
+        }),
+      ).resolves.toMatchObject({
         paymentStatus: "pending",
-        transactions: [expect.objectContaining({ transactionStatus: "pending" })],
+        transactions: [
+          expect.objectContaining({ transactionStatus: "pending" }),
+        ],
       });
-      expect(TransactionModelMock.updateAfterPayGovResponse).toHaveBeenCalledWith(
-        row.agencyTrackingId, mockPayGovTrackingId, "pending", "pending", null,
-        undefined, undefined, "processing", row.lastUpdatedAt,
+      expect(
+        TransactionModelMock.updateAfterPayGovResponse,
+      ).toHaveBeenCalledWith(
+        row.agencyTrackingId,
+        mockPayGovTrackingId,
+        "pending",
+        "pending",
+        null,
+        undefined,
+        undefined,
+        "processing",
+        row.lastUpdatedAt,
       );
       expect(TransactionModelMock.claimForProcessing).not.toHaveBeenCalled();
       expect(TransactionModelMock.updateToFailed).not.toHaveBeenCalled();
@@ -416,15 +484,23 @@ describe("processPayment", () => {
 
   it("returns a conflict if a newer claim owns the stale transaction", async () => {
     mockStaleTransaction();
-    jest.spyOn(GetRequestRequest.prototype, "makeSoapRequest").mockResolvedValueOnce({
-      paygov_tracking_id: mockPayGovTrackingId, transaction_status: "Success",
-    });
+    jest
+      .spyOn(GetRequestRequest.prototype, "makeSoapRequest")
+      .mockResolvedValueOnce({
+        paygov_tracking_id: mockPayGovTrackingId,
+        transaction_status: "Success",
+      });
     const conflict = new ConflictError(ConflictError.PERSIST_RACE_MESSAGE);
-    TransactionModelMock.updateAfterPayGovResponse.mockRejectedValueOnce(conflict);
+    TransactionModelMock.updateAfterPayGovResponse.mockRejectedValueOnce(
+      conflict,
+    );
 
-    await expect(processPayment(appContext, {
-      client: mockClient, request: { token: "mock-token" },
-    })).rejects.toBe(conflict);
+    await expect(
+      processPayment(appContext, {
+        client: mockClient,
+        request: { token: "mock-token" },
+      }),
+    ).rejects.toBe(conflict);
     expect(TransactionModelMock.claimForProcessing).not.toHaveBeenCalled();
     expect(TransactionModelMock.updateToFailed).not.toHaveBeenCalled();
   });

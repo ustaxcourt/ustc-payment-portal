@@ -307,7 +307,9 @@ export const resolveInFlightTransaction = async (
   // initiated, and lastUpdatedAt moves for unrelated writes.
   const tokenAgeMs =
     Date.now() - new Date(existingTransaction.createdAt).getTime();
+
   const staleProcessing = isStaleProcessingTransaction(existingTransaction);
+
   const inFlightLogFields = {
     transactionReferenceId,
     agencyTrackingId: existingTransaction.agencyTrackingId,
@@ -322,7 +324,9 @@ export const resolveInFlightTransaction = async (
       "Rejecting initPayment: transaction is actively processing",
       inFlightLogFields,
     );
+
     emitInitPaymentConflictMetric("processing_in_flight");
+
     throw new ConflictError(
       ConflictError.PAYMENT_IN_FLIGHT_TRANSACTION_MESSAGE,
     );
@@ -336,71 +340,98 @@ export const resolveInFlightTransaction = async (
     if (existingTransaction.fee !== fee.fee) {
       throw new ConflictError(ConflictError.FEE_MISMATCH_MESSAGE);
     }
+
     appContext.logger.info("Returning existing in-flight transaction", {
       ...inFlightLogFields,
       transactionStatus: existingTransaction.transactionStatus,
     });
+
     return {
       token: existingTransaction.paygovToken,
       paymentRedirect: `${process.env.PAYMENT_URL}?token=${existingTransaction.paygovToken}&tcsAppID=${fee.tcsAppId}`,
     };
   }
 
-  appContext.logger.info("Existing in-flight transaction token expired", {
+  appContext.logger.info("Existing in-flight transaction requires recovery", {
     ...inFlightLogFields,
     transactionStatus: existingTransaction.transactionStatus,
     staleProcessing,
   });
 
-  // Only a confirmed failure can release a processing attempt for a new session.
+  // Expired initiated transactions can be cancelled without Pay.gov
+  // completion reconciliation because completion was never claimed.
   if (isExpiredInitiatedTransaction(existingTransaction)) {
     await TransactionModel.updateToCancelled(
       existingTransaction.agencyTrackingId,
     );
-  } else {
-    if (
-      existingTransaction.transactionStatus === "processing" &&
-      staleProcessing
-    ) {
-      if (existingTransaction.fee !== fee.fee) {
-        throw new ConflictError(ConflictError.FEE_MISMATCH_MESSAGE);
-      }
-      const { result, status: refreshedStatus } =
-        await getProcessingTransactionDetails(
-          appContext,
-          existingTransaction,
-          getActiveFee(existingTransaction.fee, existingTransaction.createdAt).tcsAppId,
-        );
 
-      if (refreshedStatus === "processed" || refreshedStatus === "pending") {
-        await TransactionModel.updateAfterPayGovResponse(
-          existingTransaction.agencyTrackingId,
-          result.paygov_tracking_id,
-          refreshedStatus,
-          derivePaymentStatusFromSingleTransaction(refreshedStatus),
-          result.payment_type ? toPaymentMethod(result.payment_type) : null,
-          result.transaction_date,
-          result.payment_date,
-          "processing",
-          existingTransaction.lastUpdatedAt,
-        );
+    return null;
+  }
 
-        if (refreshedStatus === "pending") {
-          throw new ConflictError(ConflictError.PAYMENT_SETTLING_MESSAGE);
-        }
-        throw new InvalidRequestError(ConflictError.ALREADY_PAID_MESSAGE);
-      }
+  if (
+    existingTransaction.transactionStatus === "processing" &&
+    staleProcessing
+  ) {
+    if (existingTransaction.fee !== fee.fee) {
+      throw new ConflictError(ConflictError.FEE_MISMATCH_MESSAGE);
     }
 
-    if (existingTransaction.transactionStatus === "processing") {
+    const reconciliation = await getProcessingTransactionDetails(
+      appContext,
+      existingTransaction,
+      getActiveFee(existingTransaction.fee, existingTransaction.createdAt)
+        .tcsAppId,
+    );
+
+    if (reconciliation.outcome === "not_found") {
+      appContext.logger.info(
+        "Pay.gov did not find the processing transaction",
+        inFlightLogFields,
+      );
+
+      // PAY-515: A 4061 response indicates no matching transaction.
+      // Do not release the existing attempt until safe recovery
+      // is implemented with atomic database protection.
+      throw new ConflictError(ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE);
+    }
+
+    const { result, status: refreshedStatus } = reconciliation;
+
+    if (refreshedStatus === "processed" || refreshedStatus === "pending") {
+      await TransactionModel.updateAfterPayGovResponse(
+        existingTransaction.agencyTrackingId,
+        result.paygov_tracking_id,
+        refreshedStatus,
+        derivePaymentStatusFromSingleTransaction(refreshedStatus),
+        result.payment_type ? toPaymentMethod(result.payment_type) : null,
+        result.transaction_date,
+        result.payment_date,
+        "processing",
+        existingTransaction.lastUpdatedAt,
+      );
+
+      if (refreshedStatus === "pending") {
+        throw new ConflictError(ConflictError.PAYMENT_SETTLING_MESSAGE);
+      }
+
+      throw new InvalidRequestError(ConflictError.ALREADY_PAID_MESSAGE);
+    }
+
+    if (refreshedStatus === "failed") {
       await TransactionModel.failObservedProcessing(
         existingTransaction.agencyTrackingId,
         existingTransaction.lastUpdatedAt,
-        5009,
-        "PayGov token is not found or expired",
       );
+
+      // Pay.gov confirmed the previous attempt failed.
+      // A new payment session may now be initiated.
+      return null;
     }
+
+    // Unknown outcomes must not release the existing transaction.
+    throw new ConflictError(ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE);
   }
+
   return null;
 };
 
