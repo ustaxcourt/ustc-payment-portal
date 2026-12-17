@@ -26,7 +26,7 @@ enough context that the next person doesn't have to re-derive the decision.
 
 ## Deferred upgrades
 
-### TypeScript 6.0.3 → 7.0.2 — deferred (2026-07-09, re-confirmed 2026-11-10)
+### TypeScript 6.0.3 → 7.0.2 — deferred (2026-07-09, re-confirmed 2026-12-09)
 
 - **Current:** `^6.0.3`. **Available latest:** `7.0.2`.
 - **Reason:** TypeScript 7 is a major release. Our toolchain still targets the
@@ -37,7 +37,10 @@ enough context that the next person doesn't have to re-derive the decision.
 - **Plan:** Cut a dedicated follow-up ticket to validate the toolchain against
   TS7 (upgrade `ts-jest`/`tsup`/`ts-node` first, then the compiler), and flag
   the PO. Not appropriate to bundle into recurring dependency maintenance.
-- **Ticket:** not cut yet as of 2026-11-10; the PO was asked for one in PAY-507.
+- **Ticket:** not cut yet as of 2026-12-09; the PO was asked for one in PAY-507
+  and again in PAY-518.
+- **Re-confirmed (2026-12-09):** `ts-jest@29.4.15` (latest) still declares
+  `typescript: ">=4.3 <7"`, so TS7 would break the Jest transform's peer range.
 
 ### Node.js 24.22.3 → 26.15.0 LTS; `engines.node` floor raised to 26.15.0 (2026-12-08, PAY-513)
 
@@ -179,9 +182,44 @@ enough context that the next person doesn't have to re-derive the decision.
   separate decision.
 - **Revisit on any objection bump:** CI reruns `transactionModel.test.ts`. Also
   run `npm run build:lambda` and check that each bundle loads in Node and
-  starts with `"use strict"`.
+  starts with `"use strict"`. Bundles throw `APP_ENV is not set` at load by
+  design, so load them with `APP_ENV=dev`.
+- **4.4.3 → 4.4.6 reviewed (2026-12-09, PAY-518):** range widened to `~4.4.6`.
+  Diffed the published `lib/`; runtime dependencies are unchanged and no new
+  `import.meta` was added. The changes: `distinct()` with no columns no longer
+  counts as a column select; relation join, graph upsert, and key-clearing
+  fixes; bounded memoize caches for parsed expressions; `handleRejections` so
+  a rejected sibling promise can't crash Node; and `isSafeKey` guards in
+  `modelSet` against prototype-polluting keys. We call none of `distinct()`,
+  relation joins, graphs, or `relationMappings`, so no query of ours changes.
+  Evidence: `transactionModel.test.ts` and `cancelExpiredSweep.test.ts` pass
+  unedited (38 tests), `test:integration:dev` passes (108 passed, 10
+  skipped), and all 9 `build:lambda` bundles start with `"use strict"` and
+  load.
 
-### Terraform provider lockfiles — what is and isn't in scope (2026-09-17, updated 2026-11-13)
+### HashiCorp provider and CLI upgrades — on hold for HCSEC-2026-64 (2026-12-14, PAY-518)
+
+- **Why:** HashiCorp detected malicious activity in its CI systems on
+  2026-12-05 ([HCSEC-2026-64](https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems-updated-december-11-2026/78844)).
+  As of its 2026-12-14 update the investigation is not complete, no provider
+  version is named safe or unsafe, and users are told to pin with lock files
+  and "temporarily avoid automated upgrades".
+- **What we hold:** no new `hashicorp/*` provider versions. `bootstrap/` stays
+  on aws 6.73.0 instead of moving to 6.75.0 (released 2026-12-03, two days
+  before detection). CI's Terraform CLI is pinned to exactly `1.17.2`
+  (2026-11-11) in every `hashicorp/setup-terraform` step, instead of `~1.17.0`,
+  which would install any new 1.17.x automatically; 1.17.3 (2026-12-02) is
+  skipped for the same reason as 6.75.0.
+- **Not changed here:** the other seven AWS roots have been on 6.75.0 since
+  PAY-516 (merged 2026-12-08), and dev has applied with it since. Moving them
+  to 6.74.0 is a downgrade over state written by 6.75.0, so it needs a dev
+  plan to prove no resource schema version changed. Needs a ticket if the team
+  wants it.
+- **Revisit:** when HashiCorp declares the investigation complete or names
+  affected versions. Then refresh all roots to the newest version it confirms,
+  and return the CLI pin to `~1.17.0` or keep an exact pin deliberately.
+
+### Terraform provider lockfiles — what is and isn't in scope (2026-09-17, updated 2026-12-14)
 
 - **Current:** the Terraform CLI was taken to `~> 1.17.0` repo-wide on
   2026-10-23 (from `~> 1.16.0` on 2026-09-17), with CI's `terraform_version`
@@ -191,6 +229,16 @@ enough context that the next person doesn't have to re-derive the decision.
   As of 2026-11-13, aws 6.73.0, archive 2.8.1, random 3.9.1 and
   `integrations/github` 6.13.0 are the latest releases; CLI 1.17.2 is within
   `~> 1.17.0`, so CI already picks it up.
+- **2026-12-09 (PAY-518):** all 8 roots refreshed with
+  `terraform init -upgrade -backend=false` (in a throwaway `TF_DATA_DIR`) and
+  `terraform providers lock -platform=linux_amd64 -platform=linux_arm64
+  -platform=darwin_amd64 -platform=darwin_arm64`. The seven AWS roots other
+  than `bootstrap/` stay on aws 6.75.0 (from PAY-516), with stale hashes
+  dropped; `bootstrap/` stays on 6.73.0 (see the HCSEC-2026-64 hold below).
+  archive 2.8.1, random 3.9.1 and `integrations/github` 6.13.0 are still the
+  latest. PAY-516 left `foundation/stg-networking` with a single `h1:` hash;
+  it now carries all four platforms. CI's Terraform CLI is pinned to exactly
+  `1.17.2` (was `~1.17.0`).
 - **All 8 tracked roots:** `bootstrap/`, `environments/{dev,stg,prod}/`,
   `environments/foundation/{dev,stg,prod}-networking/` and
   `environments/foundation/github/`. Refresh every one in each pass. On
@@ -375,6 +423,24 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   PAY-502's lockfile already resolved `@azure/msal-node@7.2.0` (now `7.2.1`), but
   the entry and its `ACCEPTED_ADVISORIES` ID weren't removed until this pass.
 
+### Removed: GHSA-gcqx-w48m-w2h4 — deepmerge@4.3.1 (low) — no longer reported (2026-12-09)
+
+- **Was:** accepted on 2026-11-10. Reached via `jest` → `@jest/core` →
+  `jest-config`; `4.3.1` is still the latest release, with no fix.
+- **Why it was dropped:** `npm audit` no longer reports it, even though
+  `deepmerge@4.3.1` is still in the tree. It was never in
+  `ACCEPTED_ADVISORIES` (low is below the gate).
+
+### Removed: GHSA-37g9-w4hg-h9qr — ws@8.21.3 (high) — resolved upstream (2026-12-14, PAY-518)
+
+- **Was:** accepted on 2026-12-04 (filed under `cross-spawn`, corrected
+  2026-12-09). Reached via `artillery@2.0.34` → `socket.io-client@4.8.4` →
+  `engine.io-client` → `ws`; `engine.io-client@6.6.8` pinned `ws: ~8.21.0`.
+- **Why it was dropped:** `engine.io-client@6.6.9` resolves `ws@8.23.2`, past
+  the `8.23.0` fix, so `npm audit` no longer reports it. Removed from
+  `ACCEPTED_ADVISORIES` in `scripts/security-audit.sh` so a regression fails the
+  gate instead of passing silently.
+
 ### Accepted vulnerabilities
 
 <!-- Format:
@@ -384,21 +450,6 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
 - **Mitigation:** ...
 - **Revisit:** <condition or date>
 -->
-
-### GHSA-37g9-w4hg-h9qr — cross-spawn@7.1.2 (high) — accepted (2026-12-04)
-
-**From: Artillery** (`artillery` → `execa` → `cross-spawn`)
-
-- **Reason it can't be fixed now:** `npm update` resolves the tree to
-  `cross-spawn@7.1.2`, which clears GHSA-ghv9-86vm-4v8m and
-  GHSA-m6qr-m48x-3xhh. GHSA-37g9-w4hg-h9qr remains reported by `npm audit`,
-  and no newer version is reachable through the dependency ranges declared by
-  upstream packages.
-- **Mitigation:** this chain is dev-only tooling used by Artillery. No
-  `cross-spawn` code ships in Lambda bundles or production runtime
-  dependencies.
-- **Revisit:** when Artillery, Execa, or another upstream dependency can
-  consume a version that resolves the advisory.
 
 ### CVE-2026-111497 / GHSA-9v8h-qqgm-4m35 — Node.js Brotli decoder (critical) — accepted until AWS patches the Lambda runtime (2026-10-23)
 
@@ -427,43 +478,65 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   deployed function and confirm it is 26.12.1 or later (the first 26.x release
   with the CVE-2026-111497 fix), then move this entry to "Removed".
 
-### GHSA-qxr8-q827-836c — glob@13.0.7 (moderate) — accepted (2026-11-10)
+### GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g — glob@13.0.7 (moderate) — accepted (2026-11-10, updated 2026-12-09)
 
 **From: Jest** (`@jest/reporters`, `jest-config`, `jest-runtime` and
 `test-exclude`, all on `glob@^13.0.6`)
 
-- **Reason it can't be fixed now:** the fix is in `14.0.2`, a major past every
-  parent's declared range, including `jest@30.5.2` (latest). No override was
-  taken: forcing a major under Jest for a dev-only path isn't worth the risk.
-- **Mitigation:** the advisory is an `AbortSignal` not stopping a glob walk. No
-  Jest caller passes a `signal`, and every pattern comes from this repo's Jest
-  config. Nothing from this chain ships in the Lambda artifact.
-- **Revisit:** when Jest moves to `glob@^14`.
+- **Reason it can't be fixed now:** both are fixed only after `14.0.5`, a major
+  past every parent's declared range, including `jest@30.5.2` (latest). No
+  override was taken: forcing a major under Jest for a dev-only path isn't
+  worth the risk. `rimraf`'s own `glob@14.0.9` is already past both.
+- **Mitigation:** GHSA-qxr8-q827-836c is `ignore` patterns skipping the brace
+  expansion limit (DoS); GHSA-c6wh-w8c3-cv3g (added 2026-12-09) is an absolute
+  `ignore` pattern being skipped when `root`/`cwd` contains braces. Every
+  pattern and path comes from this repo's Jest config and checkout, never
+  untrusted input. Nothing from this chain ships in the Lambda artifact.
+- **Corrected (2026-12-09):** the 2026-11-10 mitigation described
+  GHSA-qxr8-q827-836c as an `AbortSignal` issue; the advisory is the
+  `ignore`/brace-expansion limit above.
+- **Revisit:** when Jest moves to `glob@^14.0.6` or later.
 
-### GHSA-g3hv-75wg-m249 — minimatch@10.2.6 (moderate) — accepted (2026-11-10)
+### GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4 — minimatch@10.2.6 (moderate) — accepted (2026-11-10, updated 2026-12-09)
 
 **From: Jest and Artillery** (`glob@13.0.7`, `test-exclude@8.0.0`,
 `artillery` → `@oclif/core`, and our `matcher-collection` override)
 
-- **Reason it can't be fixed now:** the fix is in `11.0.1`. Every parent declares
-  `^10`, so only a global major override would clear it. Bumping just the
-  `matcher-collection` override would add a second copy and leave the finding.
-  That override stays, because it blocks the high brace-expansion advisory above.
-- **Mitigation:** the advisory is DoS from a crafted brace pattern. The patterns
-  here are Jest's `testMatch`/coverage globs and artillery's own CLI globs,
-  never untrusted input. Dev-only; nothing ships in the Lambda artifact.
+- **Reason it can't be fixed now:** the fixes are in `11.0.1` and `11.0.8`.
+  Every parent declares `^10`, so only a global major override would clear
+  them. Bumping just the `matcher-collection` override would add a second copy
+  and leave the finding. That override stays, because it blocks the high
+  brace-expansion advisory above.
+- **Mitigation:** GHSA-g3hv-75wg-m249 is DoS from a crafted brace pattern;
+  GHSA-c859-jr93-m5j4 (added 2026-12-09) is `minimatch.escape()` output
+  matching more or less than its literal input. The patterns here are Jest's
+  `testMatch`/coverage globs and artillery's own CLI globs, never untrusted
+  input. Dev-only; nothing ships in the Lambda artifact.
+- **Resolved (2026-12-09):** GHSA-3924-r96c-gp9w, reported briefly against
+  `rimraf`'s `minimatch@11.0.9`, cleared when `npm update` moved that copy to
+  `11.0.12`.
 - **Revisit:** together with `glob`, when Jest moves to `glob@^14`.
 
-### GHSA-gcqx-w48m-w2h4 — deepmerge@4.3.1 (low) — accepted (2026-11-10)
+### GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff — css-what@6.2.2 (moderate) — accepted (2026-12-14, PAY-518)
 
-**From: Jest** (`jest` → `@jest/core` → `jest-config`)
+**From: Artillery** (`artillery@2.0.34` → `cheerio@1.2.0` →
+`cheerio-select@2.1.0` → `css-what@6.2.2`)
 
-- **Reason it can't be fixed now:** `4.3.1` is the latest release; there is no fix.
-- **Mitigation:** prototype poisoning via `mergeObject()`. `jest-config` only
-  merges Jest's defaults with this repo's Jest config. Dev-only.
-- **Revisit:** when a fixed release ships, or `jest-config` drops `deepmerge`.
+- **What they are:** CSS-delimiter injection when re-serialising selectors, and
+  two stack overflows on deeply nested selectors (parse and stringify).
+- **Reason it can't be fixed now:** the fix is `css-what@8.1.0` (published
+  2026-12-02), but `cheerio-select@2.1.0`, its latest release, declares
+  `css-what: ^6.1.0`. `npm audit fix --force` downgrades `artillery` to
+  `0.0.2`. No override: a two-major jump inside cheerio for a path this repo
+  doesn't use.
+- **Mitigation:** cheerio only parses selectors that a scenario supplies
+  (artillery's `selector` capture). Both scenarios in
+  `src/test/performance/artillery/scenarios/` capture with `json:` only.
+  Dev-only; `npm audit --omit=dev` reports 0.
+- **Revisit:** when `cheerio-select` allows `css-what@^8.1`, or if a scenario
+  adds a `selector` capture.
 
-### GHSA-8cw4-87c7-c6xx — csv-parse@<7.0.2 (moderate) — accepted (2026-09-09, re-confirmed 2026-10-23)
+### GHSA-8cw4-87c7-c6xx — csv-parse@<7.0.2 (moderate) — accepted (2026-09-09, re-confirmed 2026-12-14)
 
 **From: Artillery**
 
@@ -503,4 +576,12 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
 - **Re-confirmed (2026-11-10):** `artillery` is still `2.0.34` and still declares
   `csv-parse@^4.16.3`. `npm audit` reports 26 findings (22 moderate, 4 low, no
   high/critical): this one plus `glob`, `minimatch` and `deepmerge` above.
+  `npm audit --omit=dev` reports 0.
+- **Re-confirmed (2026-12-09):** `artillery` is still `2.0.34` and still declares
+  `csv-parse@^4.16.3`. `npm audit` reports 27 findings (23 moderate, 4 high, no
+  critical): this one, `glob` and `minimatch` above, and the accepted `ws`
+  chain (the 4 high). `npm audit --omit=dev` reports 0.
+- **Re-confirmed (2026-12-14, Node 26.15.0):** still `artillery@2.0.34` and
+  `csv-parse@4.16.3`. `npm audit` reports 28 moderate, 0 high: this one, `glob`,
+  `minimatch` and `css-what`. The `ws` high cleared (see "Removed" above).
   `npm audit --omit=dev` reports 0.
