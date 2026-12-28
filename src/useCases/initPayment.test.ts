@@ -92,6 +92,7 @@ import * as SoapRequestModule from "@entities/StartOnlineCollectionRequest";
 import type { InitPaymentRequest } from "@schemas/InitPayment.schema";
 import { ZodError } from "zod";
 import { ConflictError } from "../errors/conflict";
+import { FailedTransactionError } from "../errors/failedTransaction";
 import { PayGovError } from "../errors/payGovError";
 import { emitInitPaymentConflictMetric } from "../health/initPaymentConcurrencyMetric";
 import { emitPayGovErrorMetric } from "../health/payGovHealthMetric";
@@ -385,11 +386,16 @@ describe("initPayment", () => {
     expect(emitConflictMock).toHaveBeenCalledWith("processing_in_flight");
   });
 
-  it("blocks a stale processing attempt without a tracking ID", async () => {
-    const write = jest
-      .spyOn(process.stdout, "write")
-      .mockImplementation(() => true);
+  it("blocks a stale processing attempt when Pay.gov returns 4061", async () => {
     const stalePaygovToken = crypto.randomUUID().replace(/-/g, "");
+    jest
+      .spyOn(GetDetailsModule.GetRequestRequest.prototype, "makeSoapRequest")
+      .mockRejectedValueOnce(
+        new FailedTransactionError(
+          "No data found for search criteria entered",
+          4061,
+        ),
+      );
 
     const TransactionModel = require("../db/TransactionModel").default;
     TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
@@ -419,9 +425,6 @@ describe("initPayment", () => {
     expect(TransactionModel.updateToCancelled).not.toHaveBeenCalled();
     expect(TransactionModel.createReceived).not.toHaveBeenCalled();
     expect(TransactionModel.updateToFailed).not.toHaveBeenCalled();
-    expect(write).toHaveBeenCalledWith(
-      expect.stringContaining('"PaymentOutcomeUnknown":1'),
-    );
   });
 
   it("cancels an expired in-flight transaction and creates a new one when token age >= 3 hours", async () => {

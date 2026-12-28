@@ -10,6 +10,7 @@ import { ServerError } from "@errors/serverError";
 import { ZodError } from "zod";
 import { getActiveFee } from "../config/fees";
 import TransactionModel from "../db/TransactionModel";
+import { FailedTransactionError } from "../errors/failedTransaction";
 import { emitPayGovErrorMetric } from "../health/payGovHealthMetric";
 import { emitProcessPaymentConflictMetric } from "../health/processPaymentConcurrencyMetric";
 import { testAppContext as appContext } from "../test/testAppContext";
@@ -399,13 +400,18 @@ describe("processPayment", () => {
     },
   );
 
-  it("blocks stale completion without a tracking ID", async () => {
+  it("blocks stale completion when Pay.gov returns 4061", async () => {
     const row = mockStaleTransaction();
     row.paygovTrackingId = "";
-    const details = jest.spyOn(GetRequestRequest.prototype, "makeSoapRequest");
-    const write = jest
-      .spyOn(process.stdout, "write")
-      .mockImplementation(() => true);
+
+    const details = jest
+      .spyOn(GetRequestRequest.prototype, "makeSoapRequest")
+      .mockRejectedValueOnce(
+        new FailedTransactionError(
+          "No data found for search criteria entered",
+          4061,
+        ),
+      );
 
     await expect(
       processPayment(appContext, {
@@ -416,27 +422,16 @@ describe("processPayment", () => {
       statusCode: 409,
       message: ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE,
     });
-    expect(details).not.toHaveBeenCalled();
+
+    expect(details).toHaveBeenCalledTimes(1);
+    expect(details).toHaveBeenCalledWith(appContext);
+
     expect(TransactionModelMock.claimForProcessing).not.toHaveBeenCalled();
+    expect(TransactionModelMock.failObservedProcessing).not.toHaveBeenCalled();
     expect(TransactionModelMock.updateToFailed).not.toHaveBeenCalled();
-    const metric = JSON.parse(write.mock.calls[0][0] as string);
-    expect(metric).toMatchObject({
-      PaymentOutcomeUnknown: 1,
-      Environment: expect.any(String),
-      _aws: {
-        CloudWatchMetrics: [
-          {
-            Namespace: "USTC/PaymentPortal",
-            Dimensions: [["Environment"]],
-            Metrics: [{ Name: "PaymentOutcomeUnknown", Unit: "Count" }],
-          },
-        ],
-      },
-    });
-    expect(appContext.logger.warn).toHaveBeenCalledWith(
-      "Payment outcome unknown: missing Pay.gov tracking ID",
-      { agencyTrackingId: row.agencyTrackingId },
-    );
+    expect(
+      TransactionModelMock.updateAfterPayGovResponse,
+    ).not.toHaveBeenCalled();
   });
 
   it.each(["Pending", "Received", "Waiting", "Submitted"] as const)(
