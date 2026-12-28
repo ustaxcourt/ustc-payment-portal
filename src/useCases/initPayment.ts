@@ -38,6 +38,16 @@ type ReceivedTransactionParams = {
   metadata: InitPaymentRequest["metadata"];
 };
 
+type ProcessingRecovery = {
+  outcome: "replace";
+  agencyTrackingId: string;
+  lastUpdatedAt: string;
+  returnCode?: number;
+  returnDetail?: string;
+};
+
+type InFlightResolution = InitPaymentResponse | ProcessingRecovery | null;
+
 export type InitPayment = (
   appContext: AppContext,
   params: {
@@ -81,9 +91,12 @@ export const initPayment: InitPayment = async (
     fee,
   );
 
-  if (shortCircuitResponse) {
+  if (shortCircuitResponse && !("outcome" in shortCircuitResponse)) {
     return shortCircuitResponse;
   }
+
+  const recovery =
+    shortCircuitResponse?.outcome === "replace" ? shortCircuitResponse : null;
 
   // TODO: Add a unit test for a variable fee request (when we actually have one to support)
   /* istanbul ignore next */
@@ -109,18 +122,42 @@ export const initPayment: InitPayment = async (
     fee: feeKey,
   });
 
-  await recordReceivedTransaction(
-    appContext,
-    {
-      agencyTrackingId,
-      fee: feeKey,
-      clientName,
-      transactionReferenceId,
-      transactionAmount,
-      metadata: request.metadata,
-    },
-    baseLogFields,
-  );
+  const receivedParams: ReceivedTransactionParams = {
+    agencyTrackingId,
+    fee: feeKey,
+    clientName,
+    transactionReferenceId,
+    transactionAmount,
+    metadata: request.metadata,
+  };
+
+  if (recovery) {
+    try {
+      await TransactionModel.replaceObservedProcessing(
+        recovery.agencyTrackingId,
+        recovery.lastUpdatedAt,
+        receivedParams,
+        recovery.returnCode,
+        recovery.returnDetail,
+      );
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        await rejectIfAlreadyPaid(
+          appContext,
+          clientName,
+          transactionReferenceId,
+        );
+
+        emitInitPaymentConflictMetric("persist_race");
+
+        throw new ConflictError(ConflictError.PERSIST_RACE_MESSAGE);
+      }
+
+      throw err;
+    }
+  } else {
+    await recordReceivedTransaction(appContext, receivedParams, baseLogFields);
+  }
 
   appContext.logger.info("Transaction received and recorded", {
     ...baseLogFields,
@@ -302,7 +339,7 @@ export const resolveInFlightTransaction = async (
   transactionReferenceId: string,
   existingTransaction: TransactionModel,
   fee: ActiveFee,
-): Promise<InitPaymentResponse | null> => {
+): Promise<InFlightResolution> => {
   // Token age is measured from createdAt: the token is issued when the row goes
   // initiated, and lastUpdatedAt moves for unrelated writes.
   const tokenAgeMs =
@@ -389,10 +426,13 @@ export const resolveInFlightTransaction = async (
         inFlightLogFields,
       );
 
-      // PAY-515: A 4061 response indicates no matching transaction.
-      // Do not release the existing attempt until safe recovery
-      // is implemented with atomic database protection.
-      throw new ConflictError(ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE);
+      return {
+        outcome: "replace",
+        agencyTrackingId: existingTransaction.agencyTrackingId,
+        lastUpdatedAt: existingTransaction.lastUpdatedAt,
+        returnCode: 4061,
+        returnDetail: "No data found for search criteria entered",
+      };
     }
 
     const { result, status: refreshedStatus } = reconciliation;
@@ -418,14 +458,11 @@ export const resolveInFlightTransaction = async (
     }
 
     if (refreshedStatus === "failed") {
-      await TransactionModel.failObservedProcessing(
-        existingTransaction.agencyTrackingId,
-        existingTransaction.lastUpdatedAt,
-      );
-
-      // Pay.gov confirmed the previous attempt failed.
-      // A new payment session may now be initiated.
-      return null;
+      return {
+        outcome: "replace",
+        agencyTrackingId: existingTransaction.agencyTrackingId,
+        lastUpdatedAt: existingTransaction.lastUpdatedAt,
+      };
     }
 
     // Unknown outcomes must not release the existing transaction.
@@ -440,7 +477,7 @@ const handleIfPaymentProcessedOrPending = async (
   clientName: string,
   transactionReferenceId: string,
   fee: ActiveFee,
-): Promise<InitPaymentResponse | null> => {
+): Promise<InFlightResolution> => {
   const existingTransaction =
     await TransactionModel.findByReferenceIdAndTransactionStatus(
       clientName,
