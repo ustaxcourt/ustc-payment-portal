@@ -761,9 +761,65 @@ export default class TransactionModel extends Model {
     trx?: Knex.Transaction,
   ): Promise<number> {
     await getKnex();
+
     return TransactionModel.query(trx)
-      .patch({ transactionStatus: "cancelled", paymentStatus: "failed" })
+      .patch({
+        transactionStatus: "cancelled",
+        paymentStatus: "failed",
+      })
       .where("agencyTrackingId", agencyTrackingId)
       .where("transactionStatus", "initiated");
+  }
+
+  static async replaceObservedProcessing(
+    agencyTrackingId: string,
+    expectedLastUpdatedAt: string,
+    data: Partial<TransactionModel> & { transactionAmount: number },
+    returnCode?: number,
+    returnDetail?: string,
+  ): Promise<TransactionModel> {
+    const knex = await getKnex();
+
+    return knex.transaction(async (trx) => {
+      const existing = await TransactionModel.query(trx)
+        .where("agencyTrackingId", agencyTrackingId)
+        .forUpdate()
+        .first();
+
+      if (existing?.transactionStatus !== "processing") {
+        throw new ConflictError(ConflictError.PERSIST_RACE_MESSAGE);
+      }
+
+      if (
+        existing.clientName !== data.clientName ||
+        existing.transactionReferenceId !== data.transactionReferenceId ||
+        existing.agencyTrackingId === data.agencyTrackingId ||
+        existing.fee !== data.fee
+      ) {
+        throw new ConflictError(ConflictError.PERSIST_RACE_MESSAGE);
+      }
+
+      // Preserve PostgreSQL timestamp precision during comparison.
+      const updated = await TransactionModel.query(trx)
+        .patch({
+          transactionStatus: "failed",
+          paymentStatus: "failed",
+          returnCode,
+          returnDetail,
+        })
+        .where("agencyTrackingId", agencyTrackingId)
+        .where("transactionStatus", "processing")
+        .where("lastUpdatedAt", expectedLastUpdatedAt);
+
+      if (updated !== 1) {
+        throw new ConflictError(ConflictError.PERSIST_RACE_MESSAGE);
+      }
+
+      return TransactionModel.query(trx).insertAndFetch({
+        ...data,
+        paymentStatus: "pending",
+        transactionStatus: "received",
+      });
+    });
   }
 }
