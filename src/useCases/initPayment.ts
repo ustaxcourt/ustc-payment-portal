@@ -16,6 +16,7 @@ import { safeUpdateToFailed } from "@utils/safeUpdateToFailed";
 import { ZodError } from "zod";
 import { MAX_TOKEN_AGE_MS } from "@/config/constants";
 import { type ActiveFee, getActiveFee } from "@/config/fees";
+import { getReturnCode } from "@/config/payGovReturnCodes";
 import { derivePaymentStatusFromSingleTransaction } from "@/utils/derivePaymentStatus";
 import { toPaymentMethod } from "@/utils/toPaymentMethod";
 import { authorizeClient } from "../authorizeClient";
@@ -426,12 +427,14 @@ export const resolveInFlightTransaction = async (
         inFlightLogFields,
       );
 
+      const returnCode = getReturnCode(4061);
+
       return {
         outcome: "replace",
         agencyTrackingId: existingTransaction.agencyTrackingId,
         lastUpdatedAt: existingTransaction.lastUpdatedAt,
-        returnCode: 4061,
-        returnDetail: "No data found for search criteria entered",
+        returnCode: returnCode?.returnCode,
+        returnDetail: returnCode?.returnDetail,
       };
     }
 
