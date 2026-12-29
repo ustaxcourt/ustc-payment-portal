@@ -174,50 +174,55 @@ export const processPayment: ProcessPayment = async (
 
     const { result: details, status } = reconciliation;
 
-    if (status === "processed" || status === "pending") {
-      const paymentStatus = derivePaymentStatusFromSingleTransaction(status);
+    switch (status) {
+      case "processed":
+      case "pending": {
+        const paymentStatus = derivePaymentStatusFromSingleTransaction(status);
 
-      await TransactionModel.updateAfterPayGovResponse(
-        existingTransaction.agencyTrackingId,
-        details.paygov_tracking_id,
-        status,
-        paymentStatus,
-        details.payment_type ? toPaymentMethod(details.payment_type) : null,
-        details.transaction_date,
-        details.payment_date,
-        "processing",
-        existingTransaction.lastUpdatedAt,
-      );
+        await TransactionModel.updateAfterPayGovResponse(
+          existingTransaction.agencyTrackingId,
+          details.paygov_tracking_id,
+          status,
+          paymentStatus,
+          details.payment_type ? toPaymentMethod(details.payment_type) : null,
+          details.transaction_date,
+          details.payment_date,
+          "processing",
+          existingTransaction.lastUpdatedAt,
+        );
 
-      const allRows = await TransactionModel.findByReferenceId(
-        existingTransaction.transactionReferenceId,
-      );
+        const allRows = await TransactionModel.findByReferenceId(
+          existingTransaction.transactionReferenceId,
+        );
 
-      return {
-        paymentStatus,
-        transactions: allRows.map((row) => toTransactionRecordSummary(row)),
-      };
+        return {
+          paymentStatus,
+          transactions: allRows.map((row) => toTransactionRecordSummary(row)),
+        };
+      }
+
+      case "failed": {
+        await TransactionModel.failObservedProcessing(
+          existingTransaction.agencyTrackingId,
+          existingTransaction.lastUpdatedAt,
+        );
+
+        const failedRows = await TransactionModel.findByReferenceId(
+          existingTransaction.transactionReferenceId,
+        );
+
+        return {
+          paymentStatus: "failed" as const,
+          transactions: failedRows.map((row) =>
+            toTransactionRecordSummary(row),
+          ),
+        };
+      }
+
+      default:
+        // Never fall through to claimForProcessing on an unhandled outcome.
+        throw new ConflictError(ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE);
     }
-
-    if (status === "failed") {
-      await TransactionModel.failObservedProcessing(
-        existingTransaction.agencyTrackingId,
-        existingTransaction.lastUpdatedAt,
-      );
-
-      const failedRows = await TransactionModel.findByReferenceId(
-        existingTransaction.transactionReferenceId,
-      );
-
-      return {
-        paymentStatus: "failed" as const,
-        transactions: failedRows.map((row) => toTransactionRecordSummary(row)),
-      };
-    }
-
-    // Do not proceed to claimForProcessing if Pay.gov returned
-    // an outcome that we have not explicitly handled.
-    throw new ConflictError(ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE);
   }
 
   const transaction = await claimProcessingTransaction(
