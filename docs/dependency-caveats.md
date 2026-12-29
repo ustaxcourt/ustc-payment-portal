@@ -400,6 +400,66 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
 - **Revisit:** when Artillery, Execa, or another upstream dependency can
   consume a version that resolves the advisory.
 
+### GHSA-42h4-gpjh-8xhf — domutils@3.2.2 (high) — accepted (2026-12-29)
+
+**From: Artillery** (`artillery@2.0.34` → `cheerio@1.2.0` → `domutils@3.2.2`)
+
+- **Reason it can't be fixed now:** The advisory affects `domutils`
+  versions through 4.0.2. Cheerio declares `domutils@^3.2.2`,
+  and its related dependencies also require the 3.x line.
+  `npm audit fix` cannot resolve the vulnerability within the
+  current dependency constraints. The suggested forced remediation
+  downgrades Artillery to `0.0.2`, which is not an acceptable
+  replacement for `artillery@2.0.34`.
+- **Mitigation:** The affected dependency is part of Artillery's
+  development-only tooling. The vulnerability involves excessive
+  CPU consumption when `removeSubsets()` processes deeply nested
+  or wide documents. Production dependencies pass
+  `npm audit --omit=dev --audit-level=high`.
+  Avoid processing untrusted HTML through this tooling.
+- **Revisit:** When Artillery or Cheerio supports a patched
+  `domutils` version, or when a compatible remediation becomes
+  available. Reassess if Artillery begins processing untrusted HTML.
+
+
+### GHSA-67qx-9g9r-35qr — domutils@3.2.2 (high) — accepted (2026-12-29)
+
+**From: Artillery** (`artillery@2.0.34` → `cheerio@1.2.0` → `domutils@3.2.2`)
+
+- **Reason it can't be fixed now:** The advisory affects the
+  installed `domutils@3.2.2`. Cheerio and its related dependencies
+  constrain the dependency to the 3.x line. `npm audit fix`
+  cannot resolve the vulnerability without breaking dependency
+  changes, including the proposed Artillery downgrade.
+- **Mitigation:** This is a development-only dependency introduced
+  through Artillery. The vulnerability involves excessive resource
+  consumption when `getFeed()` processes nested feed items.
+  Production dependencies pass the high-severity audit.
+  Avoid processing untrusted feed content through this tooling.
+- **Revisit:** When Artillery or Cheerio supports a patched
+  `domutils` version. Reassess if the project's performance-testing
+  workflow begins processing untrusted feed content.
+
+
+### GHSA-wp8c-jm64-5g84 — parse5@7.3.0 (high) — accepted (2026-12-29)
+
+**From: Artillery** (`artillery@2.0.34` → `cheerio@1.2.0` → `parse5@7.3.0`)
+
+- **Reason it can't be fixed now:** The advisory affects
+  `parse5` versions from 7.0.0 through 8.1.0. Cheerio requires
+  `parse5@^7.3.0`, while its related parser packages require
+  the 7.x line. `npm audit fix` cannot resolve the vulnerability
+  within the existing dependency constraints.
+- **Mitigation:** The affected package is introduced through
+  Artillery's development-only dependency tree. The vulnerability
+  involves denial of service through incorrect low-surrogate
+  pairing during HTML parsing. Production dependencies pass
+  `npm audit --omit=dev --audit-level=high`.
+  Avoid parsing untrusted HTML through this tooling.
+- **Revisit:** When Artillery or Cheerio supports a patched
+  `parse5` version, or when a compatible remediation becomes
+  available. Reassess if Artillery begins parsing untrusted HTML.
+
 ### CVE-2026-111497 / GHSA-9v8h-qqgm-4m35 — Node.js Brotli decoder (critical) — accepted until AWS patches the Lambda runtime (2026-10-23)
 
 **From: the AWS Lambda managed runtime** (`nodejs24.x`, Auto runtime mode)
