@@ -41,6 +41,10 @@ jest.mock("../db/TransactionModel", () => {
           paymentStatus: "success",
         }),
       ),
+      findByPaygovToken: jest.fn(),
+      claimForProcessing: jest.fn(),
+      findByReferenceId: jest.fn(),
+      replaceObservedProcessing: jest.fn(() => Promise.resolve()),
     },
   };
 });
@@ -89,6 +93,7 @@ import * as SoapRequestModule from "@entities/StartOnlineCollectionRequest";
 import type { InitPaymentRequest } from "@schemas/InitPayment.schema";
 import { ZodError } from "zod";
 import { ConflictError } from "../errors/conflict";
+import { FailedTransactionError } from "../errors/failedTransaction";
 import { PayGovError } from "../errors/payGovError";
 import { emitInitPaymentConflictMetric } from "../health/initPaymentConcurrencyMetric";
 import { emitPayGovErrorMetric } from "../health/payGovHealthMetric";
@@ -382,37 +387,80 @@ describe("initPayment", () => {
     expect(emitConflictMock).toHaveBeenCalledWith("processing_in_flight");
   });
 
-  it("blocks a stale processing attempt without a tracking ID", async () => {
-    const write = jest.spyOn(process.stdout, "write").mockImplementation(() => true);
-    const stalePaygovToken = crypto.randomUUID().replace(/-/g, "");
-
+  it("creates a new payment session when Pay.gov returns 4061", async () => {
     const TransactionModel = require("../db/TransactionModel").default;
+
+    const stalePaygovToken = crypto.randomUUID().replace(/-/g, "");
+    const freshPaygovToken = crypto.randomUUID().replace(/-/g, "");
+
+    const existingTransaction = {
+      agencyTrackingId: "existing-id",
+      clientName: mockClient.clientName,
+      transactionReferenceId: validPetitionRequest.transactionReferenceId,
+      transactionStatus: "processing",
+      fee: validPetitionRequest.fee,
+      paygovToken: stalePaygovToken,
+      createdAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
+      lastUpdatedAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
+    };
+
     TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
-      {
-        agencyTrackingId: "existing-id",
-        clientName: mockClient.clientName,
-        transactionReferenceId: validPetitionRequest.transactionReferenceId,
-        transactionStatus: "processing",
-        fee: validPetitionRequest.fee,
-        paygovToken: stalePaygovToken,
-        createdAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
-        lastUpdatedAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
-      },
+      existingTransaction,
     );
 
-    await expect(initPayment(appContext, {
+    jest
+      .spyOn(GetDetailsModule.GetRequestRequest.prototype, "makeSoapRequest")
+      .mockRejectedValueOnce(
+        new FailedTransactionError(
+          "No data found for search criteria entered",
+          4061,
+        ),
+      );
+
+    mockSoapRequest(freshPaygovToken);
+
+    const result = await initPayment(appContext, {
       client: mockClient,
       request: validPetitionRequest,
-    })).rejects.toMatchObject({
-      statusCode: 409,
-      message: ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE,
     });
 
-    expect(TransactionModel.failObservedProcessing).not.toHaveBeenCalled();
-    expect(TransactionModel.updateToCancelled).not.toHaveBeenCalled();
+    expect(TransactionModel.replaceObservedProcessing).toHaveBeenCalledWith(
+      existingTransaction.agencyTrackingId,
+      existingTransaction.lastUpdatedAt,
+      expect.objectContaining({
+        agencyTrackingId: expect.any(String),
+        clientName: mockClient.clientName,
+        transactionReferenceId: validPetitionRequest.transactionReferenceId,
+        fee: validPetitionRequest.fee,
+        transactionAmount: 60,
+        metadata: validPetitionRequest.metadata,
+      }),
+      4061,
+      "No data found for search criteria entered",
+    );
+
+    expect(TransactionModel.replaceObservedProcessing).toHaveBeenCalledTimes(1);
+
     expect(TransactionModel.createReceived).not.toHaveBeenCalled();
-    expect(TransactionModel.updateToFailed).not.toHaveBeenCalled();
-    expect(write).toHaveBeenCalledWith(expect.stringContaining('"PaymentOutcomeUnknown":1'));
+
+    expect(TransactionModel.failObservedProcessing).not.toHaveBeenCalled();
+
+    expect(TransactionModel.updateToCancelled).not.toHaveBeenCalled();
+
+    expect(result.token).toBe(freshPaygovToken);
+    expect(result.token).not.toBe(stalePaygovToken);
+
+    const replacementData =
+      TransactionModel.replaceObservedProcessing.mock.calls[0][2];
+
+    expect(replacementData.agencyTrackingId).not.toBe(
+      existingTransaction.agencyTrackingId,
+    );
+
+    expect(TransactionModel.updateToInitiated).toHaveBeenCalledWith(
+      replacementData.agencyTrackingId,
+      freshPaygovToken,
+    );
   });
 
   it("cancels an expired in-flight transaction and creates a new one when token age >= 3 hours", async () => {
@@ -792,34 +840,35 @@ describe("initPayment", () => {
       expect.any(String),
     );
 
-    expect(
-      TransactionModel.failObservedProcessing,
-    ).not.toHaveBeenCalled();
+    expect(TransactionModel.failObservedProcessing).not.toHaveBeenCalled();
 
     expect(TransactionModel.createReceived).not.toHaveBeenCalled();
   });
 
-  it("marks a stale processing transaction as failed when Pay.gov confirms it was not processed", async () => {
+  it("allows a new payment session when Pay.gov confirms the previous processing attempt failed", async () => {
     const freshPaygovToken = crypto.randomUUID().replace(/-/g, "");
     mockSoapRequest(freshPaygovToken);
 
     const TransactionModel = require("../db/TransactionModel").default;
 
+    const existingTransaction = {
+      agencyTrackingId: "existing-id",
+      clientName: mockClient.clientName,
+      transactionReferenceId: validPetitionRequest.transactionReferenceId,
+      transactionStatus: "processing",
+      fee: validPetitionRequest.fee,
+      paymentStatus: "pending",
+      paygovTrackingId: "paygov-123",
+      paygovToken: "stale-token",
+      createdAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
+      lastUpdatedAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
+    };
+
     TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
-      {
-        agencyTrackingId: "existing-id",
-        clientName: mockClient.clientName,
-        transactionReferenceId: validPetitionRequest.transactionReferenceId,
-        transactionStatus: "processing",
-        fee: validPetitionRequest.fee,
-        paymentStatus: "pending",
-        paygovTrackingId: "paygov-123",
-        paygovToken: "stale-token",
-        createdAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
-        lastUpdatedAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
-      },
+      existingTransaction,
     );
 
+    // Pay.gov confirms the previous processing attempt failed.
     mockGetDetailsRequest("Failed");
 
     const result = await initPayment(appContext, {
@@ -827,15 +876,51 @@ describe("initPayment", () => {
       request: validPetitionRequest,
     });
 
+    // A confirmed failure should not be persisted as processed or pending.
     expect(TransactionModel.updateAfterPayGovResponse).not.toHaveBeenCalled();
 
-    expect(TransactionModel.failObservedProcessing).toHaveBeenCalledWith(
-      "existing-id",
-      expect.any(String),
-      5009,
-      "PayGov token is not found or expired",
+    // Atomically mark the previous attempt failed and create a new session.
+    expect(TransactionModel.replaceObservedProcessing).toHaveBeenCalledWith(
+      existingTransaction.agencyTrackingId,
+      existingTransaction.lastUpdatedAt,
+      expect.objectContaining({
+        agencyTrackingId: expect.any(String),
+        clientName: mockClient.clientName,
+        transactionReferenceId: validPetitionRequest.transactionReferenceId,
+        fee: validPetitionRequest.fee,
+        transactionAmount: 60,
+        metadata: validPetitionRequest.metadata,
+      }),
+      undefined,
+      undefined,
     );
+
+    expect(TransactionModel.replaceObservedProcessing).toHaveBeenCalledTimes(1);
+
+    // Atomic replacement handles both operations.
+    expect(TransactionModel.failObservedProcessing).not.toHaveBeenCalled();
+    expect(TransactionModel.createReceived).not.toHaveBeenCalled();
+
+    // The new session must use a different token.
     expect(result.token).toBe(freshPaygovToken);
+    expect(result.token).not.toBe(existingTransaction.paygovToken);
+
+    expect(TransactionModel.updateToInitiated).toHaveBeenCalledWith(
+      expect.any(String),
+      freshPaygovToken,
+    );
+
+    const replacementData =
+      TransactionModel.replaceObservedProcessing.mock.calls[0][2];
+
+    expect(replacementData.agencyTrackingId).not.toBe(
+      existingTransaction.agencyTrackingId,
+    );
+
+    expect(TransactionModel.updateToInitiated).toHaveBeenCalledWith(
+      replacementData.agencyTrackingId,
+      freshPaygovToken,
+    );
   });
 
   const staleTransaction = () => ({
@@ -856,20 +941,31 @@ describe("initPayment", () => {
     async (status) => {
       const TransactionModel = require("../db/TransactionModel").default;
       const row = staleTransaction();
-      TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(row);
+      TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
+        row,
+      );
       mockGetDetailsRequest(status);
 
-      await expect(initPayment(appContext, {
-        client: mockClient,
-        request: validPetitionRequest,
-      })).rejects.toMatchObject({
+      await expect(
+        initPayment(appContext, {
+          client: mockClient,
+          request: validPetitionRequest,
+        }),
+      ).rejects.toMatchObject({
         statusCode: 409,
         message: ConflictError.PAYMENT_SETTLING_MESSAGE,
       });
 
       expect(TransactionModel.updateAfterPayGovResponse).toHaveBeenCalledWith(
-        row.agencyTrackingId, row.paygovTrackingId, "pending", "pending", "ach",
-        "2026-11-17T16:53:50.789Z", "2026-11-17", "processing", row.lastUpdatedAt,
+        row.agencyTrackingId,
+        row.paygovTrackingId,
+        "pending",
+        "pending",
+        "ach",
+        "2026-11-17T16:53:50.789Z",
+        "2026-11-17",
+        "processing",
+        row.lastUpdatedAt,
       );
       expect(TransactionModel.failObservedProcessing).not.toHaveBeenCalled();
       expect(TransactionModel.createReceived).not.toHaveBeenCalled();
@@ -878,13 +974,23 @@ describe("initPayment", () => {
 
   it("rejects a different fee before looking up an existing attempt at Pay.gov", async () => {
     const TransactionModel = require("../db/TransactionModel").default;
-    TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(staleTransaction());
-    const details = jest.spyOn(GetDetailsModule.GetRequestRequest.prototype, "makeSoapRequest");
+    TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
+      staleTransaction(),
+    );
+    const details = jest.spyOn(
+      GetDetailsModule.GetRequestRequest.prototype,
+      "makeSoapRequest",
+    );
 
-    await expect(initPayment(appContext, {
-      client: mockClient,
-      request: { ...validPetitionRequest, fee: "NONATTORNEY_EXAM_REGISTRATION_FEE" },
-    })).rejects.toMatchObject({
+    await expect(
+      initPayment(appContext, {
+        client: mockClient,
+        request: {
+          ...validPetitionRequest,
+          fee: "NONATTORNEY_EXAM_REGISTRATION_FEE",
+        },
+      }),
+    ).rejects.toMatchObject({
       statusCode: 409,
       message: ConflictError.FEE_MISMATCH_MESSAGE,
     });
@@ -894,15 +1000,22 @@ describe("initPayment", () => {
 
   it("rejects a different fee when reusing an unexpired token", async () => {
     const TransactionModel = require("../db/TransactionModel").default;
-    TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce({
-      ...staleTransaction(),
-      transactionStatus: "initiated",
-    });
+    TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
+      {
+        ...staleTransaction(),
+        transactionStatus: "initiated",
+      },
+    );
 
-    await expect(initPayment(appContext, {
-      client: mockClient,
-      request: { ...validPetitionRequest, fee: "NONATTORNEY_EXAM_REGISTRATION_FEE" },
-    })).rejects.toMatchObject({
+    await expect(
+      initPayment(appContext, {
+        client: mockClient,
+        request: {
+          ...validPetitionRequest,
+          fee: "NONATTORNEY_EXAM_REGISTRATION_FEE",
+        },
+      }),
+    ).rejects.toMatchObject({
       statusCode: 409,
       message: ConflictError.FEE_MISMATCH_MESSAGE,
     });
@@ -911,34 +1024,51 @@ describe("initPayment", () => {
 
   it("allows a different fee after cancelling an expired initiated session", async () => {
     const TransactionModel = require("../db/TransactionModel").default;
-    TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce({
-      ...staleTransaction(),
-      transactionStatus: "initiated",
-      createdAt: new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString(),
-    });
+    TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
+      {
+        ...staleTransaction(),
+        transactionStatus: "initiated",
+        createdAt: new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString(),
+      },
+    );
     mockSoapRequest("new-fee-token");
 
-    await expect(initPayment(appContext, {
-      client: mockClient,
-      request: { ...validPetitionRequest, fee: "NONATTORNEY_EXAM_REGISTRATION_FEE" },
-    })).resolves.toMatchObject({ token: "new-fee-token" });
-    expect(TransactionModel.updateToCancelled).toHaveBeenCalledWith("existing-id");
-    expect(TransactionModel.createReceived).toHaveBeenCalledWith(expect.objectContaining({
-      fee: "NONATTORNEY_EXAM_REGISTRATION_FEE",
-    }));
+    await expect(
+      initPayment(appContext, {
+        client: mockClient,
+        request: {
+          ...validPetitionRequest,
+          fee: "NONATTORNEY_EXAM_REGISTRATION_FEE",
+        },
+      }),
+    ).resolves.toMatchObject({ token: "new-fee-token" });
+    expect(TransactionModel.updateToCancelled).toHaveBeenCalledWith(
+      "existing-id",
+    );
+    expect(TransactionModel.createReceived).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fee: "NONATTORNEY_EXAM_REGISTRATION_FEE",
+      }),
+    );
   });
 
   it.each([new ZodError([]), new Error("Connection reset")])(
     "returns a retryable lookup error without mutating the attempt (%s)",
     async (error) => {
       const TransactionModel = require("../db/TransactionModel").default;
-      TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(staleTransaction());
-      jest.spyOn(GetDetailsModule.GetRequestRequest.prototype, "makeSoapRequest").mockRejectedValueOnce(error);
+      TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
+        staleTransaction(),
+      );
+      jest
+        .spyOn(GetDetailsModule.GetRequestRequest.prototype, "makeSoapRequest")
+        .mockRejectedValueOnce(error);
 
-      await expect(initPayment(appContext, {
-        client: mockClient,
-        request: validPetitionRequest,
-      })).rejects.toMatchObject({ statusCode: 502 });
+      await expect(
+        initPayment(appContext, {
+          client: mockClient,
+          request: validPetitionRequest,
+        }),
+      ).rejects.toMatchObject({ statusCode: 502 });
       expect(TransactionModel.updateAfterPayGovResponse).not.toHaveBeenCalled();
       expect(TransactionModel.failObservedProcessing).not.toHaveBeenCalled();
       expect(TransactionModel.createReceived).not.toHaveBeenCalled();
@@ -949,20 +1079,78 @@ describe("initPayment", () => {
     "does not open a session when the observed attempt changed during lookup (%s)",
     async (status) => {
       const TransactionModel = require("../db/TransactionModel").default;
-      TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(staleTransaction());
+      TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
+        staleTransaction(),
+      );
       mockGetDetailsRequest(status);
       const conflict = new ConflictError(ConflictError.PERSIST_RACE_MESSAGE);
+
       if (status === "Failed") {
-        TransactionModel.failObservedProcessing.mockRejectedValueOnce(conflict);
+        TransactionModel.replaceObservedProcessing.mockRejectedValueOnce(
+          conflict,
+        );
       } else {
-        TransactionModel.updateAfterPayGovResponse.mockRejectedValueOnce(conflict);
+        TransactionModel.updateAfterPayGovResponse.mockRejectedValueOnce(
+          conflict,
+        );
       }
 
-      await expect(initPayment(appContext, {
-        client: mockClient,
-        request: validPetitionRequest,
-      })).rejects.toBe(conflict);
+      await expect(
+        initPayment(appContext, {
+          client: mockClient,
+          request: validPetitionRequest,
+        }),
+      ).rejects.toBe(conflict);
       expect(TransactionModel.createReceived).not.toHaveBeenCalled();
+      expect(TransactionModel.createReceived).not.toHaveBeenCalled();
+
+      expect(TransactionModel.updateToInitiated).not.toHaveBeenCalled();
     },
   );
+
+  it("does not initiate a new payment when atomic replacement detects a race", async () => {
+    const TransactionModel = require("../db/TransactionModel").default;
+
+    TransactionModel.findByReferenceIdAndTransactionStatus.mockResolvedValueOnce(
+      {
+        agencyTrackingId: "existing-id",
+        clientName: mockClient.clientName,
+        transactionReferenceId: validPetitionRequest.transactionReferenceId,
+        transactionStatus: "processing",
+        fee: validPetitionRequest.fee,
+        paygovToken: "stale-token",
+        createdAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
+        lastUpdatedAt: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
+      },
+    );
+
+    jest
+      .spyOn(GetDetailsModule.GetRequestRequest.prototype, "makeSoapRequest")
+      .mockRejectedValueOnce(
+        new FailedTransactionError(
+          "No data found for search criteria entered",
+          4061,
+        ),
+      );
+
+    const conflict = new ConflictError(ConflictError.PERSIST_RACE_MESSAGE);
+
+    TransactionModel.replaceObservedProcessing.mockRejectedValueOnce(conflict);
+
+    const soapSpy = jest.spyOn(
+      SoapRequestModule.StartOnlineCollectionRequest.prototype,
+      "makeSoapRequest",
+    );
+
+    await expect(
+      initPayment(appContext, {
+        client: mockClient,
+        request: validPetitionRequest,
+      }),
+    ).rejects.toBe(conflict);
+
+    expect(TransactionModel.createReceived).not.toHaveBeenCalled();
+    expect(TransactionModel.updateToInitiated).not.toHaveBeenCalled();
+    expect(soapSpy).not.toHaveBeenCalled();
+  });
 });

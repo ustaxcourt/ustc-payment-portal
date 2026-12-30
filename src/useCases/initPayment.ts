@@ -16,6 +16,7 @@ import { safeUpdateToFailed } from "@utils/safeUpdateToFailed";
 import { ZodError } from "zod";
 import { MAX_TOKEN_AGE_MS } from "@/config/constants";
 import { type ActiveFee, getActiveFee } from "@/config/fees";
+import { getReturnCode } from "@/config/payGovReturnCodes";
 import { derivePaymentStatusFromSingleTransaction } from "@/utils/derivePaymentStatus";
 import { toPaymentMethod } from "@/utils/toPaymentMethod";
 import { authorizeClient } from "../authorizeClient";
@@ -37,6 +38,16 @@ type ReceivedTransactionParams = {
   transactionAmount: number;
   metadata: InitPaymentRequest["metadata"];
 };
+
+type ProcessingRecovery = {
+  outcome: "replace";
+  agencyTrackingId: string;
+  lastUpdatedAt: string;
+  returnCode?: number;
+  returnDetail?: string;
+};
+
+type InFlightResolution = InitPaymentResponse | ProcessingRecovery | null;
 
 export type InitPayment = (
   appContext: AppContext,
@@ -81,9 +92,12 @@ export const initPayment: InitPayment = async (
     fee,
   );
 
-  if (shortCircuitResponse) {
+  if (shortCircuitResponse && !("outcome" in shortCircuitResponse)) {
     return shortCircuitResponse;
   }
+
+  const recovery =
+    shortCircuitResponse?.outcome === "replace" ? shortCircuitResponse : null;
 
   // TODO: Add a unit test for a variable fee request (when we actually have one to support)
   /* istanbul ignore next */
@@ -109,18 +123,42 @@ export const initPayment: InitPayment = async (
     fee: feeKey,
   });
 
-  await recordReceivedTransaction(
-    appContext,
-    {
-      agencyTrackingId,
-      fee: feeKey,
-      clientName,
-      transactionReferenceId,
-      transactionAmount,
-      metadata: request.metadata,
-    },
-    baseLogFields,
-  );
+  const receivedParams: ReceivedTransactionParams = {
+    agencyTrackingId,
+    fee: feeKey,
+    clientName,
+    transactionReferenceId,
+    transactionAmount,
+    metadata: request.metadata,
+  };
+
+  if (recovery) {
+    try {
+      await TransactionModel.replaceObservedProcessing(
+        recovery.agencyTrackingId,
+        recovery.lastUpdatedAt,
+        receivedParams,
+        recovery.returnCode,
+        recovery.returnDetail,
+      );
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        await rejectIfAlreadyPaid(
+          appContext,
+          clientName,
+          transactionReferenceId,
+        );
+
+        emitInitPaymentConflictMetric("persist_race");
+
+        throw new ConflictError(ConflictError.PERSIST_RACE_MESSAGE);
+      }
+
+      throw err;
+    }
+  } else {
+    await recordReceivedTransaction(appContext, receivedParams, baseLogFields);
+  }
 
   appContext.logger.info("Transaction received and recorded", {
     ...baseLogFields,
@@ -302,12 +340,14 @@ export const resolveInFlightTransaction = async (
   transactionReferenceId: string,
   existingTransaction: TransactionModel,
   fee: ActiveFee,
-): Promise<InitPaymentResponse | null> => {
+): Promise<InFlightResolution> => {
   // Token age is measured from createdAt: the token is issued when the row goes
   // initiated, and lastUpdatedAt moves for unrelated writes.
   const tokenAgeMs =
     Date.now() - new Date(existingTransaction.createdAt).getTime();
+
   const staleProcessing = isStaleProcessingTransaction(existingTransaction);
+
   const inFlightLogFields = {
     transactionReferenceId,
     agencyTrackingId: existingTransaction.agencyTrackingId,
@@ -322,7 +362,9 @@ export const resolveInFlightTransaction = async (
       "Rejecting initPayment: transaction is actively processing",
       inFlightLogFields,
     );
+
     emitInitPaymentConflictMetric("processing_in_flight");
+
     throw new ConflictError(
       ConflictError.PAYMENT_IN_FLIGHT_TRANSACTION_MESSAGE,
     );
@@ -336,71 +378,100 @@ export const resolveInFlightTransaction = async (
     if (existingTransaction.fee !== fee.fee) {
       throw new ConflictError(ConflictError.FEE_MISMATCH_MESSAGE);
     }
+
     appContext.logger.info("Returning existing in-flight transaction", {
       ...inFlightLogFields,
       transactionStatus: existingTransaction.transactionStatus,
     });
+
     return {
       token: existingTransaction.paygovToken,
       paymentRedirect: `${process.env.PAYMENT_URL}?token=${existingTransaction.paygovToken}&tcsAppID=${fee.tcsAppId}`,
     };
   }
 
-  appContext.logger.info("Existing in-flight transaction token expired", {
+  appContext.logger.info("Existing in-flight transaction requires recovery", {
     ...inFlightLogFields,
     transactionStatus: existingTransaction.transactionStatus,
     staleProcessing,
   });
 
-  // Only a confirmed failure can release a processing attempt for a new session.
+  // Expired initiated transactions can be cancelled without Pay.gov
+  // completion reconciliation because completion was never claimed.
   if (isExpiredInitiatedTransaction(existingTransaction)) {
     await TransactionModel.updateToCancelled(
       existingTransaction.agencyTrackingId,
     );
-  } else {
-    if (
-      existingTransaction.transactionStatus === "processing" &&
-      staleProcessing
-    ) {
-      if (existingTransaction.fee !== fee.fee) {
-        throw new ConflictError(ConflictError.FEE_MISMATCH_MESSAGE);
-      }
-      const { result, status: refreshedStatus } =
-        await getProcessingTransactionDetails(
-          appContext,
-          existingTransaction,
-          getActiveFee(existingTransaction.fee, existingTransaction.createdAt).tcsAppId,
-        );
 
-      if (refreshedStatus === "processed" || refreshedStatus === "pending") {
-        await TransactionModel.updateAfterPayGovResponse(
-          existingTransaction.agencyTrackingId,
-          result.paygov_tracking_id,
-          refreshedStatus,
-          derivePaymentStatusFromSingleTransaction(refreshedStatus),
-          result.payment_type ? toPaymentMethod(result.payment_type) : null,
-          result.transaction_date,
-          result.payment_date,
-          "processing",
-          existingTransaction.lastUpdatedAt,
-        );
-
-        if (refreshedStatus === "pending") {
-          throw new ConflictError(ConflictError.PAYMENT_SETTLING_MESSAGE);
-        }
-        throw new InvalidRequestError(ConflictError.ALREADY_PAID_MESSAGE);
-      }
-    }
-
-    if (existingTransaction.transactionStatus === "processing") {
-      await TransactionModel.failObservedProcessing(
-        existingTransaction.agencyTrackingId,
-        existingTransaction.lastUpdatedAt,
-        5009,
-        "PayGov token is not found or expired",
-      );
-    }
+    return null;
   }
+
+  if (
+    existingTransaction.transactionStatus === "processing" &&
+    staleProcessing
+  ) {
+    if (existingTransaction.fee !== fee.fee) {
+      throw new ConflictError(ConflictError.FEE_MISMATCH_MESSAGE);
+    }
+
+    const reconciliation = await getProcessingTransactionDetails(
+      appContext,
+      existingTransaction,
+      getActiveFee(existingTransaction.fee, existingTransaction.createdAt)
+        .tcsAppId,
+    );
+
+    if (reconciliation.outcome === "not_found") {
+      appContext.logger.info(
+        "Pay.gov did not find the processing transaction",
+        inFlightLogFields,
+      );
+
+      const returnCode = getReturnCode(4061);
+
+      return {
+        outcome: "replace",
+        agencyTrackingId: existingTransaction.agencyTrackingId,
+        lastUpdatedAt: existingTransaction.lastUpdatedAt,
+        returnCode: returnCode?.returnCode,
+        returnDetail: returnCode?.returnDetail,
+      };
+    }
+
+    const { result, status: refreshedStatus } = reconciliation;
+
+    if (refreshedStatus === "processed" || refreshedStatus === "pending") {
+      await TransactionModel.updateAfterPayGovResponse(
+        existingTransaction.agencyTrackingId,
+        result.paygov_tracking_id,
+        refreshedStatus,
+        derivePaymentStatusFromSingleTransaction(refreshedStatus),
+        result.payment_type ? toPaymentMethod(result.payment_type) : null,
+        result.transaction_date,
+        result.payment_date,
+        "processing",
+        existingTransaction.lastUpdatedAt,
+      );
+
+      if (refreshedStatus === "pending") {
+        throw new ConflictError(ConflictError.PAYMENT_SETTLING_MESSAGE);
+      }
+
+      throw new InvalidRequestError(ConflictError.ALREADY_PAID_MESSAGE);
+    }
+
+    if (refreshedStatus === "failed") {
+      return {
+        outcome: "replace",
+        agencyTrackingId: existingTransaction.agencyTrackingId,
+        lastUpdatedAt: existingTransaction.lastUpdatedAt,
+      };
+    }
+
+    // Unknown outcomes must not release the existing transaction.
+    throw new ConflictError(ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE);
+  }
+
   return null;
 };
 
@@ -409,7 +480,7 @@ const handleIfPaymentProcessedOrPending = async (
   clientName: string,
   transactionReferenceId: string,
   fee: ActiveFee,
-): Promise<InitPaymentResponse | null> => {
+): Promise<InFlightResolution> => {
   const existingTransaction =
     await TransactionModel.findByReferenceIdAndTransactionStatus(
       clientName,

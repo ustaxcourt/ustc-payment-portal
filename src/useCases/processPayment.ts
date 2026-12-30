@@ -23,8 +23,8 @@ import TransactionModel, {
 } from "../db/TransactionModel";
 import { emitPayGovErrorMetric } from "../health/payGovHealthMetric";
 import { emitProcessPaymentConflictMetric } from "../health/processPaymentConcurrencyMetric";
-import { parseTransactionStatus } from "./parseTransactionStatus";
 import { getProcessingTransactionDetails } from "./getProcessingTransactionDetails";
+import { parseTransactionStatus } from "./parseTransactionStatus";
 
 export type ProcessPayment = (
   appContext: AppContext,
@@ -152,32 +152,76 @@ export const processPayment: ProcessPayment = async (
   // Reconcile before the claim's token-expiry check: Pay.gov may have completed
   // the payment before the original Lambda timed out.
   if (isStaleProcessingTransaction(existingTransaction)) {
-    const { result: details, status } = await getProcessingTransactionDetails(
+    const reconciliation = await getProcessingTransactionDetails(
       appContext,
       existingTransaction,
       fee.tcsAppId,
     );
 
-    if (status === "processed" || status === "pending") {
-      const paymentStatus = derivePaymentStatusFromSingleTransaction(status);
-      await TransactionModel.updateAfterPayGovResponse(
-        existingTransaction.agencyTrackingId,
-        details.paygov_tracking_id,
-        status,
-        paymentStatus,
-        details.payment_type ? toPaymentMethod(details.payment_type) : null,
-        details.transaction_date,
-        details.payment_date,
-        "processing",
-        existingTransaction.lastUpdatedAt,
+    if (reconciliation.outcome === "not_found") {
+      appContext.logger.info(
+        "Pay.gov did not find the processing transaction",
+        {
+          ...baseLogFields,
+          fee: fee.fee,
+        },
       );
-      const allRows = await TransactionModel.findByReferenceId(
-        existingTransaction.transactionReferenceId,
-      );
-      return {
-        paymentStatus,
-        transactions: allRows.map((row) => toTransactionRecordSummary(row)),
-      };
+
+      // PAY-515: Pay.gov returned 4061, indicating no matching transaction.
+      // Do not retry until recovery is atomically authorized.
+      throw new ConflictError(ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE);
+    }
+
+    const { result: details, status } = reconciliation;
+
+    switch (status) {
+      case "processed":
+      case "pending": {
+        const paymentStatus = derivePaymentStatusFromSingleTransaction(status);
+
+        await TransactionModel.updateAfterPayGovResponse(
+          existingTransaction.agencyTrackingId,
+          details.paygov_tracking_id,
+          status,
+          paymentStatus,
+          details.payment_type ? toPaymentMethod(details.payment_type) : null,
+          details.transaction_date,
+          details.payment_date,
+          "processing",
+          existingTransaction.lastUpdatedAt,
+        );
+
+        const allRows = await TransactionModel.findByReferenceId(
+          existingTransaction.transactionReferenceId,
+        );
+
+        return {
+          paymentStatus,
+          transactions: allRows.map((row) => toTransactionRecordSummary(row)),
+        };
+      }
+
+      case "failed": {
+        await TransactionModel.failObservedProcessing(
+          existingTransaction.agencyTrackingId,
+          existingTransaction.lastUpdatedAt,
+        );
+
+        const failedRows = await TransactionModel.findByReferenceId(
+          existingTransaction.transactionReferenceId,
+        );
+
+        return {
+          paymentStatus: "failed" as const,
+          transactions: failedRows.map((row) =>
+            toTransactionRecordSummary(row),
+          ),
+        };
+      }
+
+      default:
+        // Never fall through to claimForProcessing on an unhandled outcome.
+        throw new ConflictError(ConflictError.PAYMENT_OUTCOME_UNKNOWN_MESSAGE);
     }
   }
 

@@ -42,6 +42,7 @@ const buildQueryMock = (steps: QueryStep[]) => {
   };
 
   const chain: Record<string, jest.Mock> = {
+    select: jest.fn(),
     where: jest.fn(),
     whereIn: jest.fn(),
     whereNot: jest.fn(),
@@ -102,7 +103,10 @@ describe("TransactionModel.claimForProcessing", () => {
 
   it("claims an initiated row by setting status to processing", async () => {
     const row = baseRow();
-    const claimed = { ...row, transactionStatus: "processing" } as TransactionModel;
+    const claimed = {
+      ...row,
+      transactionStatus: "processing",
+    } as TransactionModel;
 
     jest.spyOn(TransactionModel, "query").mockReturnValue(
       buildQueryMock([
@@ -129,9 +133,9 @@ describe("TransactionModel.claimForProcessing", () => {
       ]) as never,
     );
 
-    await expect(TransactionModel.claimForProcessing("token-abc")).rejects.toThrow(
-      GoneError,
-    );
+    await expect(
+      TransactionModel.claimForProcessing("token-abc"),
+    ).rejects.toThrow(GoneError);
   });
 
   it("throws GoneError when a sibling is already pending or processed", async () => {
@@ -150,9 +154,9 @@ describe("TransactionModel.claimForProcessing", () => {
       ]) as never,
     );
 
-    await expect(TransactionModel.claimForProcessing("token-abc")).rejects.toThrow(
-      GoneError,
-    );
+    await expect(
+      TransactionModel.claimForProcessing("token-abc"),
+    ).rejects.toThrow(GoneError);
   });
 
   it("throws ConflictError when the row is already processing (fresh)", async () => {
@@ -169,7 +173,9 @@ describe("TransactionModel.claimForProcessing", () => {
       ]) as never,
     );
 
-    await expect(TransactionModel.claimForProcessing("token-abc")).rejects.toThrow(
+    await expect(
+      TransactionModel.claimForProcessing("token-abc"),
+    ).rejects.toThrow(
       new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE),
     );
   });
@@ -189,37 +195,44 @@ describe("TransactionModel.claimForProcessing", () => {
       ]) as never,
     );
 
-    await expect(TransactionModel.claimForProcessing("token-abc")).rejects.toThrow(
+    await expect(
+      TransactionModel.claimForProcessing("token-abc"),
+    ).rejects.toThrow(
       new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE),
     );
   });
 
-  it("refreshes a stale processing claim and allows the current request to proceed", async () => {
+  it("rejects a stale processing transaction without reclaiming it", async () => {
     const staleTime = new Date(Date.now() - 601_000).toISOString();
+
     const row = {
       ...baseRow(),
       transactionStatus: "processing",
       lastUpdatedAt: staleTime,
     } as TransactionModel;
-    const reclaimed = {
-      ...row,
-      transactionStatus: "processing",
-      lastUpdatedAt: new Date().toISOString(),
-    } as TransactionModel;
 
-    jest.spyOn(TransactionModel, "query").mockReturnValue(
-      buildQueryMock([
-        { kind: "first", result: row },
-        { kind: "first", result: undefined },
-        { kind: "patchAndFetchById", result: reclaimed },
-      ]) as never,
+    const queryMock = buildQueryMock([
+      { kind: "first", result: row },
+      { kind: "first", result: undefined },
+    ]);
+
+    jest.spyOn(TransactionModel, "query").mockReturnValue(queryMock as never);
+
+    await expect(
+      TransactionModel.claimForProcessing("token-abc"),
+    ).rejects.toThrow(
+      new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE),
     );
 
-    const result = await TransactionModel.claimForProcessing("token-abc");
-    expect(result?.transactionStatus).toBe("processing");
+    // A stale processing transaction must not be reclaimed automatically.
+    expect(queryMock.patchAndFetchById).not.toHaveBeenCalled();
+
+    // The transaction must remain in its original processing state.
+    expect(row.transactionStatus).toBe("processing");
+    expect(row.lastUpdatedAt).toBe(staleTime);
   });
 
-  it("throws GoneError when a stale processing row's token has also expired", async () => {
+  it("rejects an expired stale processing transaction without reclaiming it", async () => {
     const row = {
       ...baseRow(),
       transactionStatus: "processing",
@@ -227,16 +240,24 @@ describe("TransactionModel.claimForProcessing", () => {
       createdAt: new Date(Date.now() - MAX_TOKEN_AGE_MS - 1_000).toISOString(),
     } as TransactionModel;
 
-    jest.spyOn(TransactionModel, "query").mockReturnValue(
-      buildQueryMock([
-        { kind: "first", result: row },
-        { kind: "first", result: undefined },
-      ]) as never,
+    const queryMock = buildQueryMock([
+      { kind: "first", result: row },
+      { kind: "first", result: undefined },
+    ]);
+
+    jest.spyOn(TransactionModel, "query").mockReturnValue(queryMock as never);
+
+    await expect(
+      TransactionModel.claimForProcessing("token-abc"),
+    ).rejects.toThrow(
+      new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE),
     );
 
-    await expect(TransactionModel.claimForProcessing("token-abc")).rejects.toThrow(
-      GoneError,
-    );
+    // Even an expired token must not bypass processing reconciliation.
+    expect(queryMock.patchAndFetchById).not.toHaveBeenCalled();
+
+    // The transaction remains processing until its outcome is confirmed.
+    expect(row.transactionStatus).toBe("processing");
   });
 
   it("throws GoneError when transaction status is not initiated or processing", async () => {
@@ -252,9 +273,9 @@ describe("TransactionModel.claimForProcessing", () => {
       ]) as never,
     );
 
-    await expect(TransactionModel.claimForProcessing("token-abc")).rejects.toThrow(
-      GoneError,
-    );
+    await expect(
+      TransactionModel.claimForProcessing("token-abc"),
+    ).rejects.toThrow(GoneError);
   });
 
   it("propagates Postgres lock-not-available errors from the transaction", async () => {
@@ -268,8 +289,97 @@ describe("TransactionModel.claimForProcessing", () => {
       },
     } as never);
 
-    await expect(TransactionModel.claimForProcessing("token-abc")).rejects.toMatchObject({
+    await expect(
+      TransactionModel.claimForProcessing("token-abc"),
+    ).rejects.toMatchObject({
       code: "55P03",
     });
+  });
+
+  it("reclaims a processing transaction when the observed timestamp matches", async () => {
+    const observedAt = "2026-12-30 12:00:00.123456";
+
+    const row = {
+      ...baseRow(),
+      transactionStatus: "processing",
+      lastUpdatedAt: observedAt,
+    } as TransactionModel;
+
+    const reclaimed = {
+      ...row,
+      lastUpdatedAt: "2026-12-30 12:00:01.123456",
+    } as TransactionModel;
+
+    const queryMock = buildQueryMock([
+      { kind: "first", result: row },
+      { kind: "first", result: undefined },
+      { kind: "patchAndFetchById", result: reclaimed },
+    ]);
+
+    jest.spyOn(TransactionModel, "query").mockReturnValue(queryMock as never);
+
+    const result = await TransactionModel.claimForProcessing("token-abc", {
+      reclaimObservedAt: observedAt,
+    });
+
+    expect(result?.transactionStatus).toBe("processing");
+    expect(result?.lastUpdatedAt).not.toBe(observedAt);
+    expect(queryMock.patchAndFetchById).toHaveBeenCalledWith(
+      row.agencyTrackingId,
+      {
+        transactionStatus: "processing",
+      },
+    );
+  });
+
+  it("rejects reclaim when the observed timestamp does not match", async () => {
+    const row = {
+      ...baseRow(),
+      transactionStatus: "processing",
+      lastUpdatedAt: "2026-12-30 12:00:00.123456",
+    } as TransactionModel;
+
+    const queryMock = buildQueryMock([
+      { kind: "first", result: row },
+      { kind: "first", result: undefined },
+    ]);
+
+    jest.spyOn(TransactionModel, "query").mockReturnValue(queryMock as never);
+
+    await expect(
+      TransactionModel.claimForProcessing("token-abc", {
+        reclaimObservedAt: "2026-12-30 12:00:00.123455",
+      }),
+    ).rejects.toThrow(
+      new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE),
+    );
+
+    expect(queryMock.patchAndFetchById).not.toHaveBeenCalled();
+  });
+
+  it("rejects reclaim when the token has expired", async () => {
+    const observedAt = "2026-12-30 12:00:00.123456";
+
+    const row = {
+      ...baseRow(),
+      transactionStatus: "processing",
+      lastUpdatedAt: observedAt,
+      createdAt: new Date(Date.now() - MAX_TOKEN_AGE_MS - 1_000).toISOString(),
+    } as TransactionModel;
+
+    const queryMock = buildQueryMock([
+      { kind: "first", result: row },
+      { kind: "first", result: undefined },
+    ]);
+
+    jest.spyOn(TransactionModel, "query").mockReturnValue(queryMock as never);
+
+    await expect(
+      TransactionModel.claimForProcessing("token-abc", {
+        reclaimObservedAt: observedAt,
+      }),
+    ).rejects.toThrow(GoneError);
+
+    expect(queryMock.patchAndFetchById).not.toHaveBeenCalled();
   });
 });

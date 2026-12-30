@@ -31,6 +31,8 @@ const CHAINABLE_METHODS = [
   "groupBy",
   "patch",
   "returning",
+  "forUpdate",
+  "noWait",
 ] as const;
 
 const RESOLVING_METHODS = [
@@ -251,8 +253,14 @@ describe("TransactionModel", () => {
         returnCode: undefined,
         returnDetail: undefined,
       });
-      expect(builder.whereNot).toHaveBeenCalledWith("transactionStatus", "processed");
-      expect(builder.whereNot).toHaveBeenCalledWith("transactionStatus", "pending");
+      expect(builder.whereNot).toHaveBeenCalledWith(
+        "transactionStatus",
+        "processed",
+      );
+      expect(builder.whereNot).toHaveBeenCalledWith(
+        "transactionStatus",
+        "pending",
+      );
       expect(updated?.transactionStatus).toBe("failed");
       expect(updated?.paymentStatus).toBe("failed");
     });
@@ -284,7 +292,9 @@ describe("TransactionModel", () => {
     it("returns a conflict rather than overwriting a paid or settling transaction", async () => {
       const builder = spyOnQuery();
       builder.first.mockResolvedValueOnce(undefined);
-      await expect(TransactionModel.updateToFailed("TEST-PAID")).rejects.toThrow(ConflictError);
+      await expect(
+        TransactionModel.updateToFailed("TEST-PAID"),
+      ).rejects.toThrow(ConflictError);
     });
   });
 
@@ -909,5 +919,197 @@ describe("TransactionModel", () => {
         expect(isExpiredInitiatedTransaction(transaction)).toBe(false);
       },
     );
+  });
+
+  describe("replaceObservedProcessing", () => {
+    const expectedLastUpdatedAt = "2026-11-18 19:02:13.325123+00";
+
+    const existingTransaction = {
+      agencyTrackingId: "EXISTING-123",
+      clientName: "test-client",
+      transactionReferenceId: "TXN-REF-001",
+      fee: "PETITION_FILING_FEE",
+      transactionStatus: "processing",
+      lastUpdatedAt: expectedLastUpdatedAt,
+    };
+
+    const replacementData = {
+      agencyTrackingId: "NEW-456",
+      clientName: "test-client",
+      transactionReferenceId: "TXN-REF-001",
+      fee: "PETITION_FILING_FEE",
+      transactionAmount: 60,
+    };
+
+    const setup = () => {
+      const builder = spyOnQuery();
+
+      const trx = {} as never;
+
+      const transaction = jest.fn(
+        async (callback: (trx: never) => Promise<unknown>) => {
+          return callback(trx);
+        },
+      );
+
+      getKnexMock.mockResolvedValue({
+        transaction,
+      } as never);
+
+      return { builder, transaction };
+    };
+
+    it("marks the existing processing transaction as failed and creates a replacement", async () => {
+      const { builder, transaction } = setup();
+
+      builder.first.mockResolvedValueOnce(existingTransaction);
+      builder.resolvesTo = 1;
+
+      const replacement = {
+        ...replacementData,
+        transactionStatus: "received",
+        paymentStatus: "pending",
+      };
+
+      builder.insertAndFetch.mockResolvedValueOnce(replacement);
+
+      const result = await TransactionModel.replaceObservedProcessing(
+        existingTransaction.agencyTrackingId,
+        expectedLastUpdatedAt,
+        replacementData,
+        4061,
+        "No data found for search criteria entered",
+      );
+
+      expect(transaction).toHaveBeenCalledTimes(1);
+
+      expect(builder.forUpdate).toHaveBeenCalled();
+
+      expect(builder.patch).toHaveBeenCalledWith({
+        transactionStatus: "failed",
+        paymentStatus: "failed",
+        returnCode: 4061,
+        returnDetail: "No data found for search criteria entered",
+      });
+
+      expect(builder.where).toHaveBeenCalledWith(
+        "lastUpdatedAt",
+        expectedLastUpdatedAt,
+      );
+
+      expect(builder.insertAndFetch).toHaveBeenCalledWith({
+        ...replacementData,
+        paymentStatus: "pending",
+        transactionStatus: "received",
+      });
+
+      expect(result).toEqual(replacement);
+    });
+
+    it("rejects replacement when the existing transaction is no longer processing", async () => {
+      const { builder } = setup();
+
+      builder.first.mockResolvedValueOnce({
+        ...existingTransaction,
+        transactionStatus: "processed",
+      });
+
+      await expect(
+        TransactionModel.replaceObservedProcessing(
+          existingTransaction.agencyTrackingId,
+          expectedLastUpdatedAt,
+          replacementData,
+        ),
+      ).rejects.toThrow(new ConflictError(ConflictError.PERSIST_RACE_MESSAGE));
+
+      expect(builder.patch).not.toHaveBeenCalled();
+      expect(builder.insertAndFetch).not.toHaveBeenCalled();
+    });
+
+    it("rejects replacement when the existing transaction no longer exists", async () => {
+      const { builder } = setup();
+
+      builder.first.mockResolvedValueOnce(undefined);
+
+      await expect(
+        TransactionModel.replaceObservedProcessing(
+          existingTransaction.agencyTrackingId,
+          expectedLastUpdatedAt,
+          replacementData,
+        ),
+      ).rejects.toThrow(new ConflictError(ConflictError.PERSIST_RACE_MESSAGE));
+
+      expect(builder.patch).not.toHaveBeenCalled();
+      expect(builder.insertAndFetch).not.toHaveBeenCalled();
+    });
+
+    it("rejects replacement when lastUpdatedAt changed", async () => {
+      const { builder } = setup();
+
+      builder.first.mockResolvedValueOnce(existingTransaction);
+
+      // Simulate the compare-and-swap UPDATE affecting zero rows.
+      builder.resolvesTo = 0;
+
+      await expect(
+        TransactionModel.replaceObservedProcessing(
+          existingTransaction.agencyTrackingId,
+          expectedLastUpdatedAt,
+          replacementData,
+        ),
+      ).rejects.toThrow(new ConflictError(ConflictError.PERSIST_RACE_MESSAGE));
+
+      expect(builder.where).toHaveBeenCalledWith(
+        "lastUpdatedAt",
+        expectedLastUpdatedAt,
+      );
+
+      expect(builder.insertAndFetch).not.toHaveBeenCalled();
+    });
+
+    it("propagates an insertion failure", async () => {
+      const { builder } = setup();
+
+      builder.first.mockResolvedValueOnce(existingTransaction);
+      builder.resolvesTo = 1;
+
+      const insertError = Object.assign(
+        new Error("duplicate key value violates unique constraint"),
+        { code: "23505" },
+      );
+
+      builder.insertAndFetch.mockRejectedValueOnce(insertError);
+
+      await expect(
+        TransactionModel.replaceObservedProcessing(
+          existingTransaction.agencyTrackingId,
+          expectedLastUpdatedAt,
+          replacementData,
+        ),
+      ).rejects.toBe(insertError);
+
+      expect(builder.patch).toHaveBeenCalled();
+      expect(builder.insertAndFetch).toHaveBeenCalled();
+    });
+
+    it("rejects replacement when the client or reference ID differs", async () => {
+      const { builder } = setup();
+
+      builder.first.mockResolvedValueOnce(existingTransaction);
+
+      await expect(
+        TransactionModel.replaceObservedProcessing(
+          existingTransaction.agencyTrackingId,
+          expectedLastUpdatedAt,
+          {
+            ...replacementData,
+            clientName: "different-client",
+          },
+        ),
+      ).rejects.toThrow(new ConflictError(ConflictError.PERSIST_RACE_MESSAGE));
+
+      expect(builder.patch).not.toHaveBeenCalled();
+      expect(builder.insertAndFetch).not.toHaveBeenCalled();
+    });
   });
 });

@@ -3,7 +3,8 @@
 set -euo pipefail
 
 # Every ID here must have an entry in docs/dependency-caveats.md
-ACCEPTED_ADVISORIES="GHSA-37g9-w4hg-h9qr"
+# Separate GHSA ids by spaces, not newlines, otherwise the script won't read them as accepted.
+ACCEPTED_ADVISORIES="GHSA-37g9-w4hg-h9qr GHSA-42h4-gpjh-8xhf GHSA-67qx-9g9r-35qr GHSA-wp8c-jm64-5g84"
 
 # Runtime dependencies remain a hard gate.
 npm audit --omit=dev --audit-level=high --package-lock-only

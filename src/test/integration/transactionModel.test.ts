@@ -5,7 +5,9 @@ import { isLocal } from "../../config/appEnv";
 import { MAX_TOKEN_AGE_MS } from "../../config/constants";
 import { getKnex } from "../../db/knex";
 import { getPostgresErrorCode, isUniqueViolation } from "../../db/pgErrors";
-import TransactionModel, { PROCESSING_STALE_MS } from "../../db/TransactionModel";
+import TransactionModel, {
+  PROCESSING_STALE_MS,
+} from "../../db/TransactionModel";
 
 // An objection upgrade must pass this unedited; see docs/dependency-caveats.md.
 const describeIfLocal = isLocal() ? describe : describe.skip;
@@ -314,18 +316,26 @@ describeIfLocal("TransactionModel against real Postgres", () => {
       ).rejects.toBeInstanceOf(ConflictError);
     });
 
-    it("reclaims a stale processing row", async () => {
+    it("rejects reclaiming a stale processing row", async () => {
       const row = await createInitiated();
+
       await TransactionModel.claimForProcessing(row.paygovToken);
+
       await backdate(row.agencyTrackingId, {
         lastUpdatedAt: PROCESSING_STALE_MS + 60_000,
       });
 
-      const reclaimed = await TransactionModel.claimForProcessing(
+      await expect(
+        TransactionModel.claimForProcessing(row.paygovToken),
+      ).rejects.toThrow(
+        new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE),
+      );
+
+      const unchanged = await TransactionModel.findByPaygovToken(
         row.paygovToken,
       );
 
-      expect(reclaimed?.transactionStatus).toBe("processing");
+      expect(unchanged?.transactionStatus).toBe("processing");
     });
 
     it("rejects with Gone once the token has expired", async () => {
@@ -391,19 +401,34 @@ describeIfLocal("TransactionModel against real Postgres", () => {
     });
 
     describe("stale processing ownership", () => {
-      const writeObserved = (row: TransactionModel, operation: "fail" | "reconcile") =>
+      const writeObserved = (
+        row: TransactionModel,
+        operation: "fail" | "reconcile",
+      ) =>
         operation === "fail"
           ? TransactionModel.failObservedProcessing(
-              row.agencyTrackingId, row.lastUpdatedAt, 5009, "expired",
+              row.agencyTrackingId,
+              row.lastUpdatedAt,
+              5009,
+              "expired",
             )
           : TransactionModel.updateAfterPayGovResponse(
-              row.agencyTrackingId, "PG-RECOVERY", "processed", "success", "ach",
-              undefined, undefined, "processing", row.lastUpdatedAt,
+              row.agencyTrackingId,
+              "PG-RECOVERY",
+              "processed",
+              "success",
+              "ach",
+              undefined,
+              undefined,
+              "processing",
+              row.lastUpdatedAt,
             );
 
       it.each([
-        ["fail", "token"], ["reconcile", "token"],
-        ["fail", "reference"], ["reconcile", "reference"],
+        ["fail", "token"],
+        ["reconcile", "token"],
+        ["fail", "reference"],
+        ["reconcile", "reference"],
       ] as const)(
         "allows %s only while the processing snapshot read by %s still matches",
         async (operation, lookup) => {
@@ -412,14 +437,18 @@ describeIfLocal("TransactionModel against real Postgres", () => {
           const knex = await getKnex();
           await knex.transaction(async (trx) => {
             await trx.raw("set local session_replication_role = replica");
-            await trx("transactions").where({ agencyTrackingId: row.agencyTrackingId })
+            await trx("transactions")
+              .where({ agencyTrackingId: row.agencyTrackingId })
               .update({ lastUpdatedAt: "2026-11-18T19:02:13.123456Z" });
           });
-          const observed = lookup === "token"
-            ? await TransactionModel.findByPaygovToken(row.paygovToken)
-            : await TransactionModel.findByReferenceIdAndTransactionStatus(
-                CLIENT_NAME, row.transactionReferenceId, ["processing"],
-              );
+          const observed =
+            lookup === "token"
+              ? await TransactionModel.findByPaygovToken(row.paygovToken)
+              : await TransactionModel.findByReferenceIdAndTransactionStatus(
+                  CLIENT_NAME,
+                  row.transactionReferenceId,
+                  ["processing"],
+                );
           expect(observed).toBeDefined();
           if (!observed) throw new Error("Missing observed transaction");
 
@@ -431,9 +460,12 @@ describeIfLocal("TransactionModel against real Postgres", () => {
       );
 
       it.each([
-        ["fail", "new-claim"], ["reconcile", "new-claim"],
-        ["fail", "pending"], ["reconcile", "pending"],
-        ["fail", "processed"], ["reconcile", "processed"],
+        ["fail", "new-claim"],
+        ["reconcile", "new-claim"],
+        ["fail", "pending"],
+        ["reconcile", "pending"],
+        ["fail", "processed"],
+        ["reconcile", "processed"],
       ] as const)(
         "rejects %s after the observed attempt changed to %s",
         async (operation, nextState) => {
@@ -442,22 +474,44 @@ describeIfLocal("TransactionModel against real Postgres", () => {
           await backdate(row.agencyTrackingId, {
             lastUpdatedAt: PROCESSING_STALE_MS + 60_000,
           });
-          const observed = await TransactionModel.findByPaygovToken(row.paygovToken);
+          const observed = await TransactionModel.findByPaygovToken(
+            row.paygovToken,
+          );
           expect(observed).toBeDefined();
           if (!observed) throw new Error("Missing observed transaction");
 
           if (nextState === "new-claim") {
-            await TransactionModel.claimForProcessing(row.paygovToken);
+            // Simulate another writer updating the processing transaction.
+            // A second claim is no longer permitted by PAY-515.
+            const knex = await getKnex();
+
+            await knex.transaction(async (trx) => {
+              await trx("transactions")
+                .where({ agencyTrackingId: row.agencyTrackingId })
+                .update({
+                  paymentStatus: "pending",
+                });
+            });
           } else {
             await TransactionModel.updateAfterPayGovResponse(
-              row.agencyTrackingId, "PG-NEW-RESULT", nextState,
-              nextState === "pending" ? "pending" : "success", "ach",
-              undefined, undefined,
+              row.agencyTrackingId,
+              "PG-NEW-RESULT",
+              nextState,
+              nextState === "pending" ? "pending" : "success",
+              "ach",
+              undefined,
+              undefined,
             );
           }
-          const current = await TransactionModel.findByPaygovToken(row.paygovToken);
-          await expect(writeObserved(observed, operation)).rejects.toBeInstanceOf(ConflictError);
-          expect(await TransactionModel.findByPaygovToken(row.paygovToken)).toEqual(current);
+          const current = await TransactionModel.findByPaygovToken(
+            row.paygovToken,
+          );
+          await expect(
+            writeObserved(observed, operation),
+          ).rejects.toBeInstanceOf(ConflictError);
+          expect(
+            await TransactionModel.findByPaygovToken(row.paygovToken),
+          ).toEqual(current);
         },
       );
     });
@@ -519,19 +573,26 @@ describeIfLocal("TransactionModel against real Postgres", () => {
   });
 
   it.each(["processed", "pending"] as const)(
-      "updateToFailed cannot overwrite a %s transaction",
-      async (status) => {
-        const row = await createInitiated();
-        const paid = await TransactionModel.updateAfterPayGovResponse(
-          row.agencyTrackingId, "PG-PAID", status,
-          status === "processed" ? "success" : "pending", "ach", undefined, undefined,
-        );
+    "updateToFailed cannot overwrite a %s transaction",
+    async (status) => {
+      const row = await createInitiated();
+      const paid = await TransactionModel.updateAfterPayGovResponse(
+        row.agencyTrackingId,
+        "PG-PAID",
+        status,
+        status === "processed" ? "success" : "pending",
+        "ach",
+        undefined,
+        undefined,
+      );
 
-        await expect(TransactionModel.updateToFailed(
-          row.agencyTrackingId, 5009, "expired",
-        )).rejects.toBeInstanceOf(ConflictError);
-        expect(await TransactionModel.findByPaygovTrackingId("PG-PAID")).toEqual(paid);
-      },
+      await expect(
+        TransactionModel.updateToFailed(row.agencyTrackingId, 5009, "expired"),
+      ).rejects.toBeInstanceOf(ConflictError);
+      expect(await TransactionModel.findByPaygovTrackingId("PG-PAID")).toEqual(
+        paid,
+      );
+    },
   );
 
   it("cancelExpiredBatch returns the ids it cancelled", async () => {
