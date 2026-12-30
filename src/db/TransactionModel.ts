@@ -587,23 +587,26 @@ export default class TransactionModel extends Model {
   }
 
   /**
-   * Atomically claims an initiated transaction for Pay.gov completion.
-   * Must be called before any SOAP request for the token.
+   * Atomically claims an initiated transaction or reclaims a processing
+   * transaction after Pay.gov reconciliation confirms no matching payment.
    *
-   * Runs inside a short DB transaction: row lock (NOWAIT) → guard checks →
-   * status flip to `processing`. The connection is released before Pay.gov is called.
-   *
-   * @returns undefined when no row exists for the token (caller maps to NotFoundError).
-   * @throws ConflictError when another request already holds or claimed the token.
-   * @throws GoneError when the token is no longer valid for processing.
-   * @throws Postgres lock-not-available (55P03) when NOWAIT cannot acquire the row lock.
+   * Processing transactions require the exact lastUpdatedAt value observed
+   * before reconciliation. This prevents concurrent requests from reclaiming
+   * an attempt whose state has changed.
    */
   static async claimForProcessing(
     paygovToken: string,
+    { reclaimObservedAt }: { reclaimObservedAt?: string } = {},
   ): Promise<TransactionModel | undefined> {
     const knex = await getKnex();
+
     return knex.transaction(async (trx) => {
       const row = await TransactionModel.query(trx)
+        // Preserve PostgreSQL microseconds for the observed timestamp check.
+        .select(
+          "transactions.*",
+          raw("last_updated_at::text as last_updated_at"),
+        )
         .where({ paygovToken })
         .forUpdate()
         .noWait()
@@ -625,23 +628,26 @@ export default class TransactionModel extends Model {
       }
 
       if (row.transactionStatus === "processing") {
-        throw new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE);
-      }
-
-      if (row.transactionStatus !== "initiated") {
+        // Only reclaim the exact transaction state reconciled with Pay.gov.
+        if (
+          reclaimObservedAt === undefined ||
+          row.lastUpdatedAt !== reclaimObservedAt
+        ) {
+          throw new ConflictError(ConflictError.PAYMENT_IN_FLIGHT_MESSAGE);
+        }
+      } else if (row.transactionStatus !== "initiated") {
         throw new GoneError(TOKEN_NO_LONGER_VALID_MESSAGE);
       }
 
-      // Only initiated transactions can be claimed for processing.
-      // Stale processing transactions must be reconciled with Pay.gov
-      // before another payment attempt can be permitted.
+      // Token expiration still applies to both initial claims and reclaims.
       const tokenAgeMs = Date.now() - new Date(row.createdAt).getTime();
+
       if (tokenAgeMs > MAX_TOKEN_AGE_MS) {
         throw new GoneError(TOKEN_EXPIRED_MESSAGE);
       }
 
-      // Re-touch the row so last_updated_at refreshes (DB trigger) and this request
-      // owns the completion attempt.
+      // Refresh lastUpdatedAt so another request cannot reclaim the
+      // same observed transaction state.
       return TransactionModel.query(trx).patchAndFetchById(
         row.agencyTrackingId,
         {
