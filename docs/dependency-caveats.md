@@ -26,9 +26,9 @@ enough context that the next person doesn't have to re-derive the decision.
 
 ## Deferred upgrades
 
-### TypeScript 6.0.3 → 7.0.2 — deferred (2026-07-09, re-confirmed 2026-12-09)
+### TypeScript 6.0.3 → 7.1.2 — deferred (2026-07-09, re-confirmed 2026-12-29)
 
-- **Current:** `^6.0.3`. **Available latest:** `7.0.2`.
+- **Current:** `^6.0.3`. **Available latest:** `7.1.2`.
 - **Reason:** TypeScript 7 is a major release. Our toolchain still targets the
   6.x line — `ts-jest@^29.4.15`, `tsup@^9.0.0`, `ts-node@^10.9.2`, and
   `@biomejs/biome@^2.6.7` — and none are confirmed compatible with the TS7
@@ -41,6 +41,19 @@ enough context that the next person doesn't have to re-derive the decision.
   and again in PAY-518.
 - **Re-confirmed (2026-12-09):** `ts-jest@29.4.15` (latest) still declares
   `typescript: ">=4.3 <7"`, so TS7 would break the Jest transform's peer range.
+- **Re-confirmed (2026-12-29, PAY-524):** `ts-jest@29.4.16` (latest) declares the
+  same `<7` range.
+
+### Node.js 26.15.0 → 26.15.1 in `.nvmrc`; `engines.node` floor held at 26.15.0 (2026-12-29, PAY-524)
+
+- **Why:** 26.15.1 (2026-12-17) is the latest 26.x LTS patch. It isn't a security
+  release. `.nvmrc` drives every CI `setup-node` step, including `publish.yml`.
+- **Why the floor stays:** DAWSON installs with `engine-strict=true`, so raising
+  `engines.node` for a non-security patch could fail its install for no benefit.
+- **Lambda:** unchanged. `nodejs26.x` patch versions are AWS-managed.
+- **Worth exercising:** the release changes `http` agent socket reuse (expired
+  free sockets are no longer reused), which sits under the Pay.gov calls.
+- **Source:** [Node.js v26.15.1 release notes](https://github.com/nodejs/node/releases/tag/v26.15.1).
 
 ### Node.js 24.22.3 → 26.15.0 LTS; `engines.node` floor raised to 26.15.0 (2026-12-08, PAY-513)
 
@@ -210,7 +223,7 @@ enough context that the next person doesn't have to re-derive the decision.
   (2026-11-11) in every `hashicorp/setup-terraform` step, instead of `~1.17.0`,
   which would install any new 1.17.x automatically; 1.17.3 (2026-12-02) is
   skipped for the same reason as 6.75.0.
-- **Not changed here:** the other seven AWS roots have been on 6.75.0 since
+- **Not changed here:** the other six AWS roots have been on 6.75.0 since
   PAY-516 (merged 2026-12-08), and dev has applied with it since. Moving them
   to 6.74.0 is a downgrade over state written by 6.75.0, so it needs a dev
   plan to prove no resource schema version changed. Needs a ticket if the team
@@ -218,6 +231,13 @@ enough context that the next person doesn't have to re-derive the decision.
 - **Revisit:** when HashiCorp declares the investigation complete or names
   affected versions. Then refresh all roots to the newest version it confirms,
   and return the CLI pin to `~1.17.0` or keep an exact pin deliberately.
+- **Re-confirmed (2026-12-29, PAY-524): hold stays.** HashiCorp's bulletin was
+  last updated 2026-12-17. It reports published Terraform and AWS provider
+  releases verified as authentic (12-09) and no unauthorized signing between
+  12-04 and 12-12 (12-15), but it names no versions, doesn't declare the overall
+  investigation complete, and hasn't withdrawn the "avoid automated upgrades"
+  advice. Still held: CLI 1.17.2 (1.17.3 available) and `bootstrap/` on aws
+  6.73.0 (6.75.0 available).
 
 ### Terraform provider lockfiles — what is and isn't in scope (2026-09-17, updated 2026-12-14)
 
@@ -232,7 +252,7 @@ enough context that the next person doesn't have to re-derive the decision.
 - **2026-12-09 (PAY-518):** all 8 roots refreshed with
   `terraform init -upgrade -backend=false` (in a throwaway `TF_DATA_DIR`) and
   `terraform providers lock -platform=linux_amd64 -platform=linux_arm64
-  -platform=darwin_amd64 -platform=darwin_arm64`. The seven AWS roots other
+  -platform=darwin_amd64 -platform=darwin_arm64`. The six AWS roots other
   than `bootstrap/` stay on aws 6.75.0 (from PAY-516), with stale hashes
   dropped; `bootstrap/` stays on 6.73.0 (see the HCSEC-2026-64 hold below).
   archive 2.8.1, random 3.9.1 and `integrations/github` 6.13.0 are still the
@@ -360,6 +380,12 @@ Be cautious about doing overrides — reserve them for cases where the dependenc
   clear it, because `glob`, `test-exclude` and `@oclif/core` pull the same copy.
   Full unit suite green (1092/1092 across 91 suites), coverage 96.55% statements
   / 90.5% branches.
+- **Verified (2026-12-29, after `ts-jest` 29.4.15 → 29.4.16):** the overrides still
+  resolve to `babel-plugin-istanbul@8.0.2`, `test-exclude@8.0.0` and
+  `minimatch@10.2.6`, now with `brace-expansion@5.1.6`; `npm audit` reports no
+  `brace-expansion` finding. Full unit suite green (1123/1123 across 88 suites) and
+  a short `artillery run` succeeds. Coverage is 95.5% statements / 88.63%
+  branches, identical before and after this update.
 
 ### Removed: GHSA-g7r4-m6w7-qqqr — esbuild `tsup` override (2026-10-23)
 
@@ -496,6 +522,8 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   GHSA-qxr8-q827-836c as an `AbortSignal` issue; the advisory is the
   `ignore`/brace-expansion limit above.
 - **Revisit:** when Jest moves to `glob@^14.0.6` or later.
+- **Re-confirmed (2026-12-29):** still `glob@13.0.7`. `npm audit` now reports only
+  GHSA-qxr8-q827-836c.
 
 ### GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4 — minimatch@10.2.6 (moderate) — accepted (2026-11-10, updated 2026-12-09)
 
@@ -516,6 +544,29 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   `rimraf`'s `minimatch@11.0.9`, cleared when `npm update` moved that copy to
   `11.0.12`.
 - **Revisit:** together with `glob`, when Jest moves to `glob@^14`.
+
+### GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr — domutils@3.2.2 (high); GHSA-wp8c-jm64-5g84 — parse5@7.3.0 (high) — accepted (2026-12-29, PAY-524)
+
+**From: Artillery** (`artillery@2.0.34` → `cheerio@1.2.0` → `domutils@3.2.2` and
+`parse5@7.3.0`)
+
+- **What they are:** denial of service from crafted HTML/XML: excessive CPU in
+  `domutils` `removeSubsets()`, multiplied media objects in `domutils`
+  `getFeed()`, and incorrect low-surrogate pairing in `parse5`.
+- **Also accepted, moderate:** GHSA-5pwf-qwq7-cwxj, GHSA-f3vc-4w2g-4762,
+  GHSA-pvqx-4ghw-x6gp and GHSA-qx47-vpjg-465w, all `domutils` stack overflows or
+  quadratic time on deeply nested documents.
+- **Reason it can't be fixed now:** the fixes are `domutils@4.1.0` and
+  `parse5@8.1.1`, but `cheerio@1.2.0` (latest) declares `domutils: ^3.2.2` and
+  `parse5: ^7.3.0`, and `artillery@2.0.34` is also latest. No override: it would
+  force two majors inside cheerio for a path this repo doesn't use.
+- **Mitigation:** artillery calls cheerio only for a scenario's `selector` capture
+  and for `artillery ping` queries. Both scenarios in
+  `src/test/performance/artillery/scenarios/` capture with `json:` only, and no
+  script runs `ping`. Dev-only; `npm audit --omit=dev` reports 0.
+- **Revisit:** when `cheerio` allows `domutils@^4.1` and `parse5@^8.1.1`, or if a
+  scenario adds a `selector` capture. Remove the three high IDs from
+  `ACCEPTED_ADVISORIES` at the same time.
 
 ### GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff — css-what@6.2.2 (moderate) — accepted (2026-12-14, PAY-518)
 
@@ -585,3 +636,7 @@ audit` to the `csv-parse` finding alone. `npm run build` succeeds and `tsc` is
   `csv-parse@4.16.3`. `npm audit` reports 28 moderate, 0 high: this one, `glob`,
   `minimatch` and `css-what`. The `ws` high cleared (see "Removed" above).
   `npm audit --omit=dev` reports 0.
+- **Re-confirmed (2026-12-29, PAY-524):** still `artillery@2.0.34` and
+  `csv-parse@4.16.3`. `npm audit` reports 33 findings (24 moderate, 9 high): this
+  one, `glob`, `minimatch`, `css-what`, `domutils` and `parse5`. `npm audit
+  --omit=dev` reports 0.
