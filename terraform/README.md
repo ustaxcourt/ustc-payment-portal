@@ -242,11 +242,12 @@ Every `hashicorp/setup-terraform` step must set `terraform_version`. Leaving it
 unset installs the latest release, which will violate the `required_version`
 constraint as soon as a new Terraform minor ships.
 
-Pin it to a tilde range matching the `required_version` constraint above, so CI
-picks up patch releases automatically but never crosses a minor. Note that
-`setup-terraform` uses [npm semver ranges](https://www.npmjs.com/package/semver#ranges),
-not Terraform's `~>` syntax — so the equivalent of `~> 1.17.0` is written
-`~1.17.0`, and both mean `>=1.17.0 <1.18.0`.
+While the HCSEC-2026-64 hold is in place, pin it to the exact version recorded in
+[`docs/dependency-caveats.md`](../docs/dependency-caveats.md), so CI can't pick up
+a new release automatically. When the hold is lifted, that entry covers whether to
+return to a tilde range (`~1.17.0`, the
+[npm semver](https://www.npmjs.com/package/semver#ranges) equivalent of
+Terraform's `~> 1.17.0`).
 
 Example change:
 
@@ -254,7 +255,7 @@ Example change:
 - name: Setup Terraform
   uses: hashicorp/setup-terraform@v4
   with:
-    terraform_version: "~1.17.0" # Bump when required_version moves to a new minor
+    terraform_version: "1.17.2" # Exact pin during the HCSEC-2026-64 hold
 ```
 
 ### GitHub Action Updates
